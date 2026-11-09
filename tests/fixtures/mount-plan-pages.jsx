@@ -7,6 +7,7 @@ import { AuthContext } from '../../src/context/auth.js'
 import { TeamContext } from '../../src/context/team.js'
 import { visitSheet } from '../../src/lib/entitlements.js'
 import StarterPackCard from '../../src/components/StarterPackCard.jsx'
+import BillingCard from '../../src/components/BillingCard.jsx'
 import UpgradeSheet from '../../src/components/UpgradeSheet.jsx'
 import Teams from '../../src/pages/Teams.jsx'
 import TeamSetup from '../../src/screens/TeamSetup.jsx'
@@ -58,6 +59,8 @@ export const mountSheet = (role, plan = null) =>
 export const mountTeams = role => mount(role, <Teams />)
 
 export const mountStarterCard = role => mount(role, <StarterPackCard />)
+
+export const mountBillingCard = role => mount(role, <BillingCard />)
 
 // With every choice open, or as the live site has them.
 export const mountTeamSetup = ({ allOpen = false } = {}) =>

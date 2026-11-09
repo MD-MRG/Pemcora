@@ -3,8 +3,9 @@
 **Status (9 November 2026).** E1a is built: migration `supabase/migrations/0015_billing.sql`
 with `apply_billing()`, tested locally, **not applied yet**. E1b is built:
 `supabase/functions/stripe-webhook`, tested in Node, **not deployed yet**. E1c is built:
-`supabase/functions/billing`, tested in Node, **not deployed yet**. E1d (the app) and E1e (the
-full setup steps) come next. This page is kept up to
+`supabase/functions/billing`, tested in Node, **not deployed yet**. E1d is built: the app's
+upgrade sheet, "Plan and billing" in Settings, add-on prices at sign-up, and coming back from
+Stripe. E1e (the full setup steps) comes next. This page is kept up to
 date as each one lands. Nothing here is switched on: `app_settings.enforce_limits` stays
 `false` until E6.
 

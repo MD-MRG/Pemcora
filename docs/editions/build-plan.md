@@ -1866,6 +1866,30 @@ another: a phone or tablet that was lost, or a laptop or PC that was lost, stole
     pack, and a pack added mid-month is charged on the next invoice. Either is a small change.
   - Deployed with `supabase functions deploy billing` (the login check stays on). Not deployed
     yet.
+- How E1d (the app) came out:
+  - `startUpgrade(intent)` asks the billing function for what the sheet or card is for: Pro
+    (as many seats as the team has people, or the number chosen), a pack (on Free with Pro's
+    seats, since packs need Pro; on Pro by itself), or seats and managing (the portal). Checkout
+    and the portal are Stripe's pages, and the browser goes there. A pack added to a live
+    subscription is waited for until the plan shows it, then said. A team already on Pro is
+    sent to the portal; billing not set up says "not yet"; any other refusal is said in its own
+    words. A full team being moved into is upgraded as itself, not the team the app is in.
+  - The upgrade sheet's button does that, for the sheet's own reason (Pro, the missing pack, or
+    seats), and says "Opening…" while it goes.
+  - Coming back: `?billing=done` waits for the webhook (up to about 18 seconds) and then runs
+    `afterUpgrade()`, saving what the plan had held back and saying "You're on Pro."; if Stripe
+    hasn't told us yet, it says the payment is being confirmed. `?billing=cancelled` says
+    nothing was charged. The word comes off the address, so a reload doesn't repeat it.
+  - Settings has a "Plan and billing" card for owners and admins: the plan, Upgrade to Pro with
+    the number of seats and its monthly total, Manage billing on Pro, and the packs the team
+    can add, each with its price and, if it was picked at sign-up (`teams.addons_wanted`), a
+    line saying so. Prices come from Stripe through the billing function; until it's deployed
+    the card says paying for Pro isn't open yet.
+  - Sign-up and a new team on the Teams page show each add-on's price. Picking one says add-ons
+    come with Pro and go to Checkout once the team is made, then does: one seat and the add-ons,
+    for the new team. If billing isn't set up, or says no, the team starts with its starter
+    pack, the pick is kept in `addons_wanted`, and Settings offers it again.
+  - No GST wording anywhere: Pemcora isn't registered.
 
 #### E2. Downgrade (M.D.'s note in 2.6)
 

@@ -364,6 +364,48 @@ export async function getEntitlements(teamId) {
   }
 }
 
+// ── Billing (E1d): the `billing` Edge Function (E1c) ──────────────────────────
+
+/**
+ * Asks the billing function. Its refusals keep their code (`not_admin`,
+ * `use_portal`, `packs_need_pro`, …). A function that isn't deployed yet reads as
+ * `not_set_up`, and no signal as `offline`, so the page can say so plainly.
+ */
+async function billing(body) {
+  let data
+  let error
+  try {
+    ;({ data, error } = await supabase.functions.invoke('billing', { body: { ...body, appUrl: emailRedirectUrl() } }))
+  } catch (e) {
+    error = e
+  }
+  if (!error) return data
+  const said = await error.context?.json?.().catch(() => null)
+  if (said?.error) throw Object.assign(new Error(said.error), { code: said.code ?? null })
+  if (navigator.onLine === false || error.name === 'FunctionsFetchError' || error.name === 'FunctionsRelayError') {
+    throw Object.assign(new Error('Billing needs a connection.'), { code: 'offline' })
+  }
+  if (error.context?.status === 404) throw Object.assign(new Error('Upgrading isn’t available yet.'), { code: 'not_set_up' })
+  throw error
+}
+
+/** What Pro and each pack cost, from Stripe: { currency, pro, packs: { id: amount } }, in cents. */
+export const getPrices = () => billing({ action: 'prices' })
+
+/** Checkout for Pro (seats) and packs, or packs added to the team's subscription: { url } or { added }. */
+export const startCheckout = (teamId, { seats = null, packs = [] } = {}) =>
+  billing({ action: 'checkout', teamId, seats, packs })
+
+/** Stripe's customer portal for the team: { url }. */
+export const openBillingPortal = teamId => billing({ action: 'portal', teamId })
+
+/** The packs the team picked at sign-up, before billing existed (B5). */
+export async function wantedAddons(teamId) {
+  const { data, error } = await supabase.from('teams').select('addons_wanted').eq('id', teamId).maybeSingle()
+  if (error) throw error
+  return data?.addons_wanted ?? []
+}
+
 // Owner or admin. Refused with the plan's code once the old pack has been used.
 export async function chooseStarterPack(teamId, packId) {
   const { error } = await supabase.rpc('choose_starter_pack', {

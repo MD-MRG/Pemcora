@@ -14,6 +14,7 @@ export default function UpgradeSheet({ sheet, onClose }) {
   const canManage = useCanManage()
   const [admins, setAdmins] = useState([])
   const [note, setNote] = useState('')
+  const [leaving, setLeaving] = useState(false)
 
   useEffect(() => {
     if (canManage || !team) return undefined
@@ -34,12 +35,19 @@ export default function UpgradeSheet({ sheet, onClose }) {
   return (
     <ConfirmDialog
       title={sheet.title}
-      confirmLabel={canManage ? sheet.action : null}
+      confirmLabel={canManage ? (leaving ? 'Opening…' : sheet.action) : null}
       cancelLabel={canManage ? 'Not now' : 'Close'}
       onCancel={onClose}
       onConfirm={async () => {
-        const { outcome } = await startUpgrade()
-        if (outcome === 'not-yet') setNote('Upgrading isn\'t available yet.')
+        if (leaving) return
+        setNote('')
+        setLeaving(true)
+        // Checkout, the customer portal, or a pack added to the subscription (E1d).
+        const { outcome, message } = await startUpgrade(sheet.intent)
+        if (outcome === 'redirect') return
+        setLeaving(false)
+        if (outcome === 'added') return onClose()
+        setNote(outcome === 'not-yet' ? "Upgrading isn't available yet." : message)
       }}
     >
       {sheet.lines.map(line => (

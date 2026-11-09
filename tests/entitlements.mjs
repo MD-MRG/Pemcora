@@ -451,8 +451,11 @@ try {
       (await dialog(page).getByRole('button', { name: 'Not now' }).count()) === 1)
 
     await dialog(page).getByRole('button', { name: 'Upgrade to Pro' }).click()
-    log('until checkout exists, Upgrade to Pro says so',
-      await until(async () => /isn't available yet/.test(await dialogText(page))))
+    // E1d: it asks the billing function, which nothing here answers (the suite turns
+    // every outside request away), so it says what's missing. tests/billing-app.mjs
+    // has Checkout itself.
+    log('with billing out of reach, Upgrade to Pro says so',
+      await until(async () => /Billing needs a connection|isn't available yet/.test(await dialogText(page))))
     await dialog(page).getByRole('button', { name: 'Not now' }).click()
     log('Not now closes it', await until(async () => (await dialogs(page)) === 0))
     log('and nothing has opened', (await page.getByRole('button', { name: /^Continue$/ }).count()) === 0)

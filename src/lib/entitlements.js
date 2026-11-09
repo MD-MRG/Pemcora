@@ -176,7 +176,10 @@ export function planBanners(e, now = new Date()) {
     })
   }
   if (ahead(e.cancelAt)) {
-    banners.push({ kind: 'cancelling', title: `Pro ends on ${dayLabel(new Date(e.cancelAt), 'long')}.` })
+    banners.push({
+      kind: 'cancelling',
+      title: `Pro ends on ${dayLabel(new Date(e.cancelAt), 'long')}.`,
+    })
   }
   return banners
 }
@@ -185,16 +188,16 @@ export function planBanners(e, now = new Date()) {
 
 const PRO_ADDS = ['Unlimited inspections', 'Photos', 'Your logo on reports', 'Re-check reminders']
 
-const KEPT = 'Anything you\'ve entered is kept and saves once you upgrade.'
+const KEPT = "Anything you've entered is kept and saves once you upgrade."
 
 function allowanceSheet(e, now) {
   const limit = e?.visitLimit ?? null
   const what =
     limit === 1
-      ? 'this month\'s free inspection'
+      ? "this month's free inspection"
       : limit > 1
         ? `this month's ${limit} free inspections`
-        : 'this month\'s free inspections'
+        : "this month's free inspections"
   return {
     title: `You've used ${what}`,
     lines: [`Your next free inspection comes on ${resetDay('long', now)}.`],
@@ -202,16 +205,20 @@ function allowanceSheet(e, now) {
     kept: KEPT,
     action: 'Upgrade to Pro',
     ask: 'to upgrade',
+    intent: { kind: 'pro' },
   }
 }
 
 /** A photo the plan refused. The item itself saved: only the photo didn't. */
 export const photoSheet = () => ({
   title: 'Photos are part of Pro',
-  lines: ['A photo of the label keeps its details with the item. The item itself is saved without it.'],
+  lines: [
+    'A photo of the label keeps its details with the item. The item itself is saved without it.',
+  ],
   adds: PRO_ADDS,
   action: 'Upgrade to Pro',
   ask: 'to upgrade',
+  intent: { kind: 'pro' },
 })
 
 function packSheet(e, packId) {
@@ -230,9 +237,10 @@ function packSheet(e, packId) {
       `New ${label} visits need the pack. Past visits, reports and due dates all stay as they are.`,
     ],
     adds: [],
-    kept: 'Anything you\'ve entered is kept and saves once the pack is added.',
+    kept: "Anything you've entered is kept and saves once the pack is added.",
     action: `Add ${label}`,
     ask: 'to add it',
+    intent: { kind: 'pack', packId },
   }
 }
 
@@ -244,25 +252,167 @@ export function visitSheet(e, kind, now = new Date()) {
 }
 
 /** A team with no seat left, when inviting someone or moving them in. `plan` is that
- *  team's own: it needn't be the one the app is working in. */
-export function seatSheet(teamName, plan) {
+ *  team's own: it needn't be the one the app is working in, so its id goes too. */
+export function seatSheet(teamName, plan, teamId = null) {
   const lines = [
     'Every seat on its plan is taken or already invited. Nobody can be added until there is one free.',
   ]
   const title = `${teamName ?? 'This team'} is full`
   return plan?.isPro
-    ? { title, lines, adds: [], action: 'Add seats', ask: 'to add seats' }
-    : { title, lines, adds: ['More people in your team', ...PRO_ADDS], action: 'Upgrade to Pro', ask: 'to upgrade' }
+    ? {
+        title,
+        lines,
+        adds: [],
+        action: 'Add seats',
+        ask: 'to add seats',
+        intent: { kind: 'seats', teamId },
+      }
+    : {
+        title,
+        lines,
+        adds: ['More people in your team', ...PRO_ADDS],
+        action: 'Upgrade to Pro',
+        ask: 'to upgrade',
+        intent: { kind: 'pro', teamId },
+      }
+}
+
+/* ── Paying (E1d) ──────────────────────────────────────────────────────────── */
+
+/** "$29": a price from Stripe, in cents, as the app shows it. No GST wording: Pemcora
+ *  isn't registered for GST (D1), so the price is the whole price. */
+export function priceText(cents) {
+  if (!Number.isInteger(cents)) return null
+  return `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+/**
+ * Asks for the plan again until `ready` says it has what was paid for, or gives up.
+ * Stripe tells the webhook within seconds, usually; the person can be back first.
+ */
+export async function waitForPlan(ready, { tries = 12, every = 1500 } = {}) {
+  for (let i = 0; i < tries; i++) {
+    const value = await refreshEntitlements()
+    if (ready(value)) return value
+    if (i < tries - 1) await sleep(every)
+  }
+  return state.value
+}
+
+const deps = { api, go: url => window.location.assign(url) }
+
+/**
+ * What "Upgrade to Pro", "Add seats" and "Add [pack]" do (2.11, E1d). `intent` says
+ * which: { kind: 'pro' | 'pack' | 'seats' | 'manage', packId?, seats?, teamId? }.
+ * The billing function decides what that means for the team (E1c):
+ *   - Pro, or a pack: Stripe Checkout, which the browser goes to; or, for a team on a
+ *     live subscription, the pack is added to it, and this waits for the plan to show it.
+ *   - Seats, or managing: Stripe's customer portal. So is anything the function says
+ *     belongs there (a team already on Pro).
+ * Outcomes: 'redirect' (the browser is leaving for Stripe), 'added', 'not-yet' (billing
+ * isn't set up), 'refused' with a message in words.
+ *
+ * Anything entered stays on the device while the browser is away: the save queue
+ * keeps it there (B3), and afterUpgrade() saves what the plan had refused.
+ */
+export async function startUpgrade(intent = { kind: 'pro' }, use = deps) {
+  const teamId = intent.teamId ?? state.teamId
+  if (!teamId) return { outcome: 'not-yet' }
+  const toPortal = async () => {
+    const { url } = await use.api.openBillingPortal(teamId)
+    use.go(url)
+    return { outcome: 'redirect' }
+  }
+  try {
+    if (intent.kind === 'seats' || intent.kind === 'manage') return await toPortal()
+    const e = teamId === state.teamId ? state.value : null
+    const packs = intent.kind === 'pack' ? [intent.packId] : []
+    // Packs come with Pro (D2): a team not on Pro buys its seats with them.
+    const ask =
+      e?.isPro && packs.length
+        ? { packs }
+        : { seats: intent.seats ?? Math.max(e?.seatsUsed ?? 1, 1), packs }
+    const res = await use.api.startCheckout(teamId, ask)
+    if (res?.url) {
+      use.go(res.url)
+      return { outcome: 'redirect' }
+    }
+    if (res?.added) {
+      const fresh = await waitForPlan(value => res.added.every(id => value?.packs?.includes(id)))
+      await afterUpgrade()
+      const labels = res.added.map(id => packById(id)?.label ?? id).join(', ')
+      state.confirmation = res.added.every(id => fresh?.packs?.includes(id))
+        ? `${labels} added.`
+        : `${labels} is being added. It shows here as soon as Stripe confirms it.`
+      emit()
+      return { outcome: 'added' }
+    }
+    return { outcome: 'refused', message: 'That didn’t work. Try again in a moment.' }
+  } catch (err) {
+    if (err?.code === 'use_portal' || err?.code === 'already_subscribed') {
+      try {
+        return await toPortal()
+      } catch (again) {
+        return { outcome: 'refused', message: again.message }
+      }
+    }
+    if (err?.code === 'not_set_up') return { outcome: 'not-yet' }
+    return {
+      outcome: 'refused',
+      message: err?.message || 'That didn’t work. Try again in a moment.',
+    }
+  }
 }
 
 /**
- * What "Upgrade to Pro" does. Step E1 points this at Stripe Checkout, and calls
- * afterUpgrade() when someone comes back having paid. Nobody can get here on the live
- * site before then: nothing is refused while enforce_limits is off, and that stays
- * off until E6.
+ * Add-ons picked while making a team (2.3, E1d): they come with Pro (D2), so the new
+ * team goes to Checkout for one seat and those packs. If billing isn't set up, or
+ * says no, the team simply starts with its starter pack: the choice is kept in
+ * teams.addons_wanted (B5) and Settings offers it again.
  */
-export async function startUpgrade() {
-  return { outcome: 'not-yet' }
+export async function payForAddons(teamId, addons, use = deps) {
+  if (!teamId || !addons?.length) return null
+  try {
+    const res = await use.api.startCheckout(teamId, { seats: 1, packs: addons })
+    if (res?.url) {
+      use.go(res.url)
+      return 'redirect'
+    }
+  } catch {
+    /* kept in addons_wanted, offered again in Settings */
+  }
+  return null
+}
+
+/**
+ * Coming back from Stripe (E1d): Checkout sends people back with `?billing=done` or
+ * `?billing=cancelled`. Called once the team's plan is open. Takes the word off the
+ * address so a reload doesn't do it again.
+ */
+export async function handleBillingReturn(loc = window.location, history = window.history, wait = {}) {
+  const params = new URLSearchParams(loc.search)
+  const word = params.get('billing')
+  if (word !== 'done' && word !== 'cancelled') return null
+  params.delete('billing')
+  const query = params.toString()
+  history.replaceState(history.state, '', `${loc.pathname}${query ? `?${query}` : ''}${loc.hash}`)
+
+  if (word === 'cancelled') {
+    state.confirmation = 'Checkout was cancelled. Nothing was charged.'
+    emit()
+    return 'cancelled'
+  }
+  const fresh = await waitForPlan(value => !!value?.isPro, wait)
+  if (fresh?.isPro) {
+    await afterUpgrade()
+  } else {
+    state.confirmation =
+      'Thanks. Your payment is being confirmed: Pro shows here as soon as Stripe tells us, usually within a minute.'
+    emit()
+  }
+  return 'done'
 }
 
 export const upgradeConfirmation = () => state.confirmation
@@ -294,8 +444,8 @@ export async function afterUpgrade() {
       saved > 1
         ? `You're on Pro. Your ${saved} visits are saved.`
         : saved === 1
-          ? 'You\'re on Pro. Your visit is saved.'
-          : 'You\'re on Pro.'
+          ? "You're on Pro. Your visit is saved."
+          : "You're on Pro."
     emit()
   }
   return { saved, waiting: waiting.length }

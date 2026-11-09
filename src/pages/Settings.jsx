@@ -8,6 +8,7 @@ import TemplateEditor from '../components/TemplateEditor.jsx'
 import ImportLocalData from '../components/ImportLocalData.jsx'
 import AccountPanel from '../components/AccountPanel.jsx'
 import StarterPackCard from '../components/StarterPackCard.jsx'
+import BillingCard from '../components/BillingCard.jsx'
 import IntervalSettings from '../components/IntervalSettings.jsx'
 import { getSettings, saveSettings, saveCompany, storageUsage } from '../lib/settingsStore.js'
 import { useEntitlements } from '../context/team.js'
@@ -129,6 +130,8 @@ export default function Settings() {
       <AccountPanel />
 
       <StarterPackCard />
+
+      <BillingCard />
 
       <section className="border-hair rounded-xl border bg-white p-6">
         <h2 className="text-[19px] font-bold tracking-[-.01em]">Company</h2>

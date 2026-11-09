@@ -1,7 +1,15 @@
 import { useState } from 'react'
 import PackPicker from './PackPicker.jsx'
 import { PACKS, packById } from '../data/packs/index.js'
-import { OPEN_NOW, STATES, TRADES, starterPackFor, stateIsOpen, tradeIsOpen } from '../lib/signup.js'
+import {
+  OPEN_NOW,
+  STATES,
+  TRADES,
+  starterPackFor,
+  stateIsOpen,
+  tradeIsOpen,
+} from '../lib/signup.js'
+import { priceText } from '../lib/entitlements.js'
 
 const ACTION =
   'bg-navy min-h-[46px] rounded-lg px-5 text-[13.5px] font-semibold text-white hover:bg-[#24486e] disabled:cursor-not-allowed disabled:opacity-55'
@@ -15,13 +23,15 @@ const QUIET =
  * must never get AV without asking.
  *
  * Hands onConfirm { accountType, packId, state, addons }. `opening` says what can be
- * chosen yet, and only the tests pass their own.
+ * chosen yet, and only the tests pass their own. `prices` are Stripe's, from the
+ * billing function (E1d), or null while add-ons aren't on sale.
  */
 export default function TeamChoices({
   opening = OPEN_NOW,
   busy = false,
   canConfirm = true,
   confirmLabel = 'Create team',
+  prices = null,
   onConfirm,
 }) {
   const [confirming, setConfirming] = useState(false)
@@ -52,7 +62,9 @@ export default function TeamChoices({
                 <label
                   key={t.id}
                   className={`border-hair flex min-h-[46px] items-center gap-3 rounded-lg border bg-white px-3 py-2 text-[14px] ${
-                    open ? 'cursor-pointer hover:bg-slate-50' : 'text-ink-soft cursor-not-allowed bg-slate-50'
+                    open
+                      ? 'cursor-pointer hover:bg-slate-50'
+                      : 'text-ink-soft cursor-not-allowed bg-slate-50'
                   }`}
                 >
                   <input
@@ -79,7 +91,9 @@ export default function TeamChoices({
 
         {trade?.asksState && (
           <label className="block">
-            <span className="text-ink mb-2 block text-[14px] font-semibold">Which state is it in?</span>
+            <span className="text-ink mb-2 block text-[14px] font-semibold">
+              Which state is it in?
+            </span>
             <select
               value={stateId}
               onChange={e => {
@@ -104,7 +118,12 @@ export default function TeamChoices({
         )}
 
         <div>
-          <button type="button" disabled={!answered} onClick={() => setConfirming(true)} className={ACTION}>
+          <button
+            type="button"
+            disabled={!answered}
+            onClick={() => setConfirming(true)}
+            className={ACTION}
+          >
             Continue
           </button>
         </div>
@@ -167,22 +186,36 @@ export default function TeamChoices({
                       checked={addons.includes(pack.id)}
                       onChange={e =>
                         setAddons(wanted =>
-                          e.target.checked ? [...wanted, pack.id] : wanted.filter(a => a !== pack.id),
+                          e.target.checked
+                            ? [...wanted, pack.id]
+                            : wanted.filter(a => a !== pack.id),
                         )
                       }
                       className="text-navy h-4 w-4 shrink-0"
                     />
-                    {pack.label}
+                    <span className="min-w-0 flex-1">{pack.label}</span>
+                    {priceText(prices?.packs?.[pack.id]) && (
+                      <span className="text-ink-soft shrink-0 text-[12.5px]">
+                        {priceText(prices.packs[pack.id])} a month
+                      </span>
+                    )}
                   </label>
                 ))}
               </div>
-              {/* Step E1 adds their prices and connects them to checkout. */}
-              {addons.length > 0 && (
-                <p className="text-ink-soft mt-2 text-[13px]">
-                  Add-ons aren't on sale yet. We'll note your choice, and your team starts with its
-                  starter pack.
-                </p>
-              )}
+              {/* Add-ons come with Pro (D2): the new team goes to Checkout for both (E1d). */}
+              {addons.length > 0 &&
+                (prices?.pro ? (
+                  <p className="text-ink-soft mt-2 text-[13px]">
+                    Add-ons come with Pro, at {priceText(prices.pro)} a seat a month. Once the team
+                    is made you'll go to checkout to pay for Pro and the add-ons. If you'd rather
+                    not, the team starts with its starter pack.
+                  </p>
+                ) : (
+                  <p className="text-ink-soft mt-2 text-[13px]">
+                    Add-ons aren't on sale yet. We'll note your choice, and your team starts with
+                    its starter pack.
+                  </p>
+                ))}
             </fieldset>
           )}
 

@@ -397,6 +397,23 @@ left out. Stripe's own error stays in the log; no secret leaves the function (51
 node tests/billing.mjs
 ```
 
+`billing-app.mjs` is step E1d, in a browser with the billing function and Stripe's own pages answered
+by the test. `startUpgrade()` with stand-ins: Pro by the seat, a pack with Pro on Free and alone on
+Pro (added to the subscription, waited for, and said), seats and managing in the portal, the portal
+when the team is on Pro already, "not yet" when billing isn't set up, any other refusal in its own
+words, and the team it's for even when it's another. Coming back: cancelled says nothing was
+charged, done waits for the plan, and the word comes off the address. The billing card (owners and
+admins only): the plan, Pro's price for the seats chosen, packs with prices and the pick from
+sign-up, Upgrade to Pro and Manage billing going to Stripe, and saying so when billing isn't set up.
+The upgrade sheet going to Checkout, for Pro or the missing pack. Sign-up: add-on prices, Checkout
+for the new team with one seat and the add-on, and only noting them when billing isn't set up. And
+coming back from a cancelled Checkout in the app itself (41 checks). The page checks need
+`VITE_SUPABASE_URL` in `.env`, though nothing is sent there.
+
+```
+node tests/billing-app.mjs
+```
+
 `devices-e2e.mjs` is the live run for C5, like `offline-e2e.mjs`: not in `npm test`, and
 only run by M.D., with a test account, once 0010 is applied. It signs in four times, lists
 the logins, ends one from another and the rest at once, checks the ended ones can't renew

@@ -12,8 +12,9 @@ import {
   moveMember,
   deleteAccount,
   getEntitlements,
+  getPrices,
 } from '../lib/api.js'
-import { seatSheet } from '../lib/entitlements.js'
+import { payForAddons, seatSheet } from '../lib/entitlements.js'
 import { classifySaveError } from '../lib/saveErrors.js'
 import Field from '../components/Field.jsx'
 import Notice from '../components/Notice.jsx'
@@ -183,8 +184,8 @@ function TeamCard({ team, active, onSwitch, onChanged, onProblem }) {
               <div className="border-hair border-t pt-5">
                 <h4 className="text-[14px] font-bold">Invite someone</h4>
                 <p className="text-ink-soft mt-0.5 max-w-[62ch] text-[13px]">
-                  They join as a member once they have created an account and confirmed the
-                  address. Invitations last a week; after that you send a new one.
+                  They join as a member once they have created an account and confirmed the address.
+                  Invitations last a week; after that you send a new one.
                 </p>
 
                 <form onSubmit={invite} className="mt-3 flex flex-wrap items-end gap-2">
@@ -466,6 +467,18 @@ export default function Teams() {
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState(0) // starts the questions again for the next team
   const [sheet, setSheet] = useState(null)
+  // Add-ons' prices for a new team, from Stripe (E1d). Null while they aren't on sale.
+  const [prices, setPrices] = useState(null)
+  useEffect(() => {
+    if (!session) return undefined
+    let alive = true
+    getPrices()
+      .then(p => alive && setPrices(p?.pro ? p : null))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [session])
 
   // A team with no seat left gets the upgrade sheet, told by the code and never the
   // message. Anything else says what went wrong. `intoTeam` is the team that refused.
@@ -475,7 +488,7 @@ export default function Teams() {
       return
     }
     const plan = intoTeam ? await getEntitlements(intoTeam.id).catch(() => null) : null
-    setSheet(seatSheet(intoTeam?.name, plan))
+    setSheet(seatSheet(intoTeam?.name, plan, intoTeam?.id ?? null))
   }, [])
 
   const loadMembers = useCallback(async () => {
@@ -521,7 +534,7 @@ export default function Teams() {
   async function create(choice) {
     setCreating(true)
     setProblem('')
-    const { error } = await createOrganisation({
+    const { data, error } = await createOrganisation({
       name: newName.trim(),
       description: newDescription.trim(),
       ...choice,
@@ -535,6 +548,8 @@ export default function Teams() {
     setNewDescription('')
     setCreated(n => n + 1)
     await loadMembers()
+    // Add-ons picked: off to Checkout for Pro and those packs (E1d).
+    if (prices) await payForAddons(data?.id, choice.addons)
   }
 
   return (
@@ -598,6 +613,7 @@ export default function Teams() {
             <TeamChoices
               key={created}
               busy={creating}
+              prices={prices}
               canConfirm={!!newName.trim()}
               onConfirm={create}
             />
@@ -608,8 +624,8 @@ export default function Teams() {
       <section className="border-hair rounded-xl border bg-white p-6">
         <h2 className="text-[19px] font-bold tracking-[-.01em]">Accounts</h2>
         <p className="text-ink-soft mt-1 max-w-[62ch] text-[14px]">
-          Everyone in the teams you administer. Role, removal and moving are the owner's alone —
-          an admin sees the list but cannot change who is on it.
+          Everyone in the teams you administer. Role, removal and moving are the owner's alone — an
+          admin sees the list but cannot change who is on it.
         </p>
 
         <div className="mt-4 -mx-2 overflow-x-auto">

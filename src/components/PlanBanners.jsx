@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 import Notice from './Notice.jsx'
 import { useEntitlements } from '../context/team.js'
@@ -6,6 +6,8 @@ import { subscribe, saveStatus } from '../lib/cache.js'
 import { listClients } from '../lib/clientStore.js'
 import {
   dismissUpgradeConfirmation,
+  entitledTeam,
+  handleBillingReturn,
   planBanners,
   subscribeEntitlements,
   upgradeConfirmation,
@@ -15,7 +17,20 @@ import { openWork } from '../lib/home.js'
 // Above every page, because a card that won't pay or a plan that's ending matters to
 // whichever page someone is on (build plan 2.6). The link to update the card arrives
 // with the customer portal, in step E4.
+//
+// Also where coming back from Stripe is noticed (E1d): Checkout returns to the app with
+// ?billing=done or ?billing=cancelled, and that's dealt with once the team's plan is
+// open, whichever page the app opened on.
+let returnSeen = false
+
 export default function PlanBanners() {
+  const teamId = useSyncExternalStore(subscribeEntitlements, entitledTeam)
+  useEffect(() => {
+    if (!teamId || returnSeen) return
+    returnSeen = true
+    handleBillingReturn()
+  }, [teamId])
+
   const banners = planBanners(useEntitlements())
   const confirmation = useSyncExternalStore(subscribeEntitlements, upgradeConfirmation)
   // Finishing a visit should take it off the list, whichever page that happened on.
