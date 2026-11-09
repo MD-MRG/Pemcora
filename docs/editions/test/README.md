@@ -1,9 +1,9 @@
-# SQL-level checks for 0006 to 0014
+# SQL-level checks for 0006 to 0015
 
 `run_tests.py` builds a throwaway database from the real `supabase/migrations/0001–0005`,
-makes a team the way the app used to, applies `0006` to `0014` twice (re-run
+makes a team the way the app used to, applies `0006` to `0015` twice (re-run
 safety), then drives every gate, policy and RPC as real signed-in roles with RLS on.
-458 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
+516 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
 seats and invites, the column lock on `teams`, the re-check clock, photo gating,
 storage folders, and the whole report delivery → claim → auto-file loop. Then
 the build plan's Phase A rules: a second device joining an open visit, visit
@@ -37,7 +37,27 @@ deleting the link; and 0013 re-runs after 0007's. Then step D4d: a check a landl
 hand works out its next due date and moves it on when done again; the same one twice at a
 property is refused, and nobody else can add one; its certificate goes in the landlord's own
 folder (on Free with limits on, not at all), never names a file in another team's folder, and
-nobody else can read or add one; the landlord can remove the check; and 0014 re-runs.
+nobody else can read or add one; the landlord can remove the check; and 0014 re-runs. Last, step
+E1a: `apply_billing()`, called with the service-role key after every table privilege it held is
+taken away (as on the live project). Nobody signed in or out can call it or read `stripe_events`,
+and neither can the key itself read the table, which has RLS on with no policy. The first event
+makes a team Pro with its seats, period end, Stripe ids and add-on (and the add-on's template
+rows); the same event again changes nothing; an older one after a newer one is ignored, one from
+the same second isn't; a declined card sets past due from the failed invoice (or the event's
+time), a later past-due event doesn't restart the 7 days, paid clears it, and a late "declined"
+after the payment changes nothing; `cancel_at` and the period end land and un-cancelling clears
+them; add-ons are added and dropped (with a notice, and a new visit under a dropped one refused),
+a pack that doesn't exist or `core` is skipped and reported, and the starter named as an add-on
+stays the starter; another subscription's event changes nothing; an ended subscription moves the
+team to Free, clears the subscription, removes the add-ons with a notice and keeps the starter,
+members and visits, and the next subscription is taken up; a live subscription with no Pro seats,
+or an `unpaid` one, is Free without add-ons; two events for one team at once queue on two
+connections and the older one then sees the newer; a comped team's plan never changes, it can
+hold a paid add-on and its comped pack stays comped, and when that subscription ends the add-on
+goes even though Stripe still lists it; a landlord gets Pro and no packs; a team somehow without a
+plan row gets one; an event
+for no team or an unknown one is kept and a resend is a duplicate; a call missing its event id or
+time is refused; and 0015 re-runs keeping the events already applied.
 
 `00_supabase_stub.sql` stands in for the parts of Supabase plain Postgres lacks:
 the `anon` / `authenticated` / `service_role` roles, `auth.users`, `auth.sessions` and

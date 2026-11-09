@@ -1749,6 +1749,27 @@ another: a phone or tablet that was lost, or a laptop or PC that was lost, stole
 #### E1. Stripe
 
 - Start by settling the pricing decisions D1 and D2 with M.D.
+
+> **M.D.'s note (9 November): D1 and D2 settled.**
+>
+> - Pro is $29 per seat a month. An add-on pack is $15 a team a month, whatever the team's
+>   size. Both in Australian dollars, GST included.
+> - Add-ons need Pro: a Free team keeps its one starter pack, and buying another comes with
+>   upgrading.
+> - Landlord and agency accounts get the same Pro at the same price per seat.
+> - No trial: Free already lets a team try Pemcora, and upgrading charges straight away.
+> - Monthly prices only. Yearly ones can be added later as extra prices in Stripe.
+> - Five commits:
+>   - E1a: migration 0015 with `apply_billing()`, the one database function the webhook
+>     calls, executable by the service-role key only, so the webhook needs no table grants.
+>     It applies each Stripe event once and ignores one older than what it already applied.
+>     SQL tests.
+>   - E1b: the `stripe-webhook` Edge Function, which checks Stripe's signature.
+>   - E1c: a `billing` Edge Function for Checkout and the customer portal, for owners and
+>     admins only (D9), using the caller's own login.
+>   - E1d: the app: the upgrade sheet, sign-up add-ons with their prices, coming back from
+>     paying, and "Manage billing".
+>   - E1e: a step-by-step Stripe setup in test mode, for M.D. to do.
 - Products and prices: Pro per seat, and add-on packs.
 - Stripe Checkout, and the customer portal for card updates and cancellation, set to cancel
   at the end of the period.
@@ -1764,12 +1785,40 @@ another: a phone or tablet that was lost, or a laptop or PC that was lost, stole
   before this are in `teams.addons_wanted`.
 - Connect the upgrade sheet (B4): `startUpgrade()` in `src/lib/entitlements.js` goes to
   checkout, for Pro, extra seats or a pack, and coming back having paid calls `afterUpgrade()`.
+- `docs/editions/stripe.md` explains the whole flow for M.D., and is kept up to date through E1.
+- How E1a (migration 0015) came out:
+  - `apply_billing()` is the only way billing reaches the database. Only the service-role key
+    can run it, and it needs no table privileges, so the webhook needs no grants (instead of
+    the grants this step first planned).
+  - It takes what the webhook reads from Stripe for one event: the event's id, type and time,
+    the team, the customer and subscription ids, Stripe's status, the Pro seats, the period
+    end, `cancel_at`, when the failed payment was, and the add-on packs. The webhook reads the
+    subscription fresh from Stripe for every event, so each call carries the whole picture.
+  - Each event applies once: `stripe_events` keeps every id. One older than the last applied
+    to that team is ignored; one from the same second still applies. The team's plan row is
+    locked first, so two at once queue.
+  - One subscription per team: another subscription's event changes nothing and is kept for
+    M.D. to refund. When the team's subscription ends it's cleared, and the next one is taken
+    up.
+  - Stripe's `active`, `trialing` and `past_due` are live; anything else is Free. Pro needs
+    seats too: a subscription without Pro seats is Free, since add-ons need Pro (D2) and empty
+    seats would mean unlimited.
+  - Past due starts from the failed payment's time (or the event's); `track_past_due()` keeps
+    it from moving later, and a payment clears it.
+  - A comped team's plan is never changed. It can hold a paid add-on, and its comped pack
+    stays comped. Whether E1c offers it one is a question for M.D. (`stripe.md`).
+  - E2 came with it: a dropped add-on, or an ended subscription, removes the add-on rows and
+    adds a `packs_removed` notice (reason `addon_cancelled` or `subscription_ended`). Starter
+    and comped packs, members, photos and visits are never touched. A landlord's Pro holds no
+    packs. E2's notice still needs E5 to be shown and emailed.
+  - Known: between day 7 of a declined card and Stripe ending the subscription, the team is
+    Free but keeps its add-on packs. With retries finishing within 7 days that's hours.
 
 #### E2. Downgrade (M.D.'s note in 2.6)
 
 When a subscription ends or an add-on is cancelled, the webhook removes the add-on
 `team_packs` rows and adds a notice. It doesn't touch members, photos, visits or the
-starter pack.
+starter pack. Built into `apply_billing()` with E1a (0015).
 
 #### E3. Cancellation (M.D.'s note in 2.6)
 
@@ -1872,8 +1921,8 @@ Northern Territory, and for Queensland's electrical check:
 
 | # | Decision | Default in this plan |
 |---|---|---|
-| D1 | Pricing for Pro per seat and for add-on packs | settled with M.D. at the start of Phase E |
-| D2 | Can a Free team buy an add-on, or do add-ons need Pro? | add-ons need Pro; confirmed with M.D. at the start of Phase E |
+| D1 | Pricing for Pro per seat and for add-on packs | settled with M.D. (9 November): Pro $29 per seat a month, an add-on pack $15 a team a month, in AUD including GST. Landlords and agencies get the same Pro |
+| D2 | Can a Free team buy an add-on, or do add-ons need Pro? | add-ons need Pro: confirmed with M.D. (9 November) |
 | D3 | A Victorian electrical check and smoke alarm check at the same house on the same day | 2 inspections |
 | D4 | After Pro ends, visits still open | stay editable |
 | D5 | Public view of report links | 90 days |

@@ -110,8 +110,8 @@ so a reader knows which shape it is.
 |---|---|---|
 | `packs` | `core`, `av`, `vic_rental`, `qld_electrical`, `electrical_general` | migration only |
 | `workflows` | each workflow, its pack, its recurrence in months | migration only |
-| `subscriptions` | one per team: plan, status, seats, monthly allowance, Stripe ids | Stripe webhook (service role) only |
-| `team_packs` | which packs a team has: one `starter`, plus `addon` / `comped` | `choose_starter_pack()`, webhook |
+| `subscriptions` | one per team: plan, status, seats, monthly allowance, Stripe ids | `apply_billing()` (0015), called by the Stripe webhook, only |
+| `team_packs` | which packs a team has: one `starter`, plus `addon` / `comped` | `choose_starter_pack()`; add-ons by `apply_billing()` (0015) |
 | `team_usage` | inspections started per month (a counter: deleting visits doesn't refund) | trigger |
 | `app_settings` | one switch: `enforce_limits` | you, in the SQL editor |
 | `team_notices` | things owners and admins need to be told, such as an invitation cancelled because the seats ran out | functions and the webhook only; admins mark them read |
@@ -129,6 +129,12 @@ so a reader knows which shape it is.
 | `site_links` | "provider's site X is landlord's property Y", so later reports file themselves |
 | `reminder_opt_outs` | each client's emailed opt-out, kept by team, recipient email, site address and check, so it outlives the check's row and the site's | `reminder_opt_out()` only; no client access at all |
 | `report_sends` | every report a team has sent or sent again, and when (0011), for the daily cap. Withdrawing a report doesn't remove its send | `send_report()` and `resend_report()` only; no client access at all |
+
+**0015 — billing**
+
+| Table | Holds | Who writes |
+|---|---|---|
+| `stripe_events` | every Stripe event the webhook passed on: its id, type, time, team, subscription, and what came of it (`applied`, `older`, `other_subscription`, `unknown_team`), so each applies once and none goes backwards | `apply_billing()` only; nobody else can read it, the service-role key included. M.D. reads it in the SQL editor |
 
 Storage: two private buckets, one folder per team — `evidence/<team_id>/…` and
 `reports/<team_id>/…`. Delivered report files cannot be overwritten or deleted. The evidence
@@ -213,6 +219,7 @@ publishable key in the bundle. Anything React hides, the REST API still answers.
 | `end_device(session)` | signed-in users | ends one of your own logins and its refresh tokens; anyone else's is refused (0010) |
 | `set_workflow_interval(team, workflow, client, months)` | owner/admin | regular intervals (team default or per client); refuses intervals fixed by law; recalculates due dates |
 | `reminder_opt_out(token)` | anyone with the link | a reminder's "No longer needed": switches that check's reminders off and tells the provider |
+| `apply_billing(event, type, created, team, customer, subscription, status, seats, period_end, cancel_at, past_due_since, addon_packs)` | the `stripe-webhook` function, with the service-role key; nobody else | writes one Stripe event into the team's plan and add-on packs (0015): each event once, an older one than the last applied ignored, one subscription per team, a comped plan never changed. Pro needs a live status (active, trialing, past due) and seats; add-ons need Pro, and a dropped add-on or an ended subscription removes them with a `packs_removed` notice. Never touches a starter or comped pack. See `stripe.md` |
 
 Today's `create_team()` keeps working untouched: a team made that way gets Free
 with AV as its starter, which is what today's AV-only screens expect.

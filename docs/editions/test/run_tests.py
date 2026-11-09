@@ -1,14 +1,14 @@
 """
-Proves 0006 to 0014 on a throwaway local Postgres with a Supabase stub.
+Proves 0006 to 0015 on a throwaway local Postgres with a Supabase stub.
 
 Applies 0001-0005 (the real files from the repo), creates a "legacy" team the way
-the app did, then applies 0006 to 0014 twice (re-run safety) and drives every
+the app did, then applies 0006 to 0015 twice (re-run safety) and drives every
 gate, policy and RPC as real signed-in roles — RLS on, no superuser shortcuts.
 
     PGHOST=localhost PGUSER=postgres python3 docs/editions/test/run_tests.py supabase/migrations
 
 All the files live in supabase/migrations. A second folder, if given, is where
-0006 to 0014 are read from instead (a copy with a fix being tried, say).
+0006 to 0015 are read from instead (a copy with a fix being tried, say).
 
 Connection details come from the usual libpq variables (PGHOST, PGPORT, PGUSER,
 PGPASSWORD). It drops and recreates a database called pemcora_editions_test and
@@ -18,6 +18,7 @@ server, never at Supabase. Needs: pip install "psycopg[binary]".
 
 import json
 import sys
+import threading
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -29,7 +30,7 @@ NEW = Path(sys.argv[2]) if len(sys.argv) > 2 else OLD
 EDITIONS = ("0006_editions.sql", "0007_compliance_and_reports.sql", "0008_signup.sql", "0009_due_opt_outs.sql",
             "0010_signed_in_devices.sql", "0011_report_sending.sql",
             "0012_report_file_access.sql", "0013_received_reports.sql",
-            "0014_certificates.sql")
+            "0014_certificates.sql", "0015_billing.sql")
 STUB =Path(__file__).parent / "00_supabase_stub.sql"
 TEST_DB = "pemcora_editions_test"
 ADMIN = "dbname=postgres"
@@ -127,7 +128,7 @@ act(O, "insert into public.locations (id, client_id, team_id, address, suburb) v
     [L0, L0_CLIENT, T0])
 act(O, "insert into public.visits (team_id, location_id, kind, completed_at) values (%s, %s, 'maintenance', now())", [T0, L0])
 
-# ── 0006 to 0014, twice ────────────────────────────────────────────────────
+# ── 0006 to 0015, twice ────────────────────────────────────────────────────
 for attempt in (1, 2):
     for f in EDITIONS:
         try:
@@ -2075,6 +2076,295 @@ act(J, "delete from public.compliance_items where id = %s", [OWN])
 check("D4d: the landlord can remove a check they entered", su("select count(*) from public.compliance_items where id = %s", [OWN])[0][0] == 0)
 run_file(NEW / "0014_certificates.sql")
 check("D4d: 0014 re-runs", True)
+
+# ── Step E1a: Stripe reaches the database through apply_billing() alone (0015) ──
+print("\n— Step E1a: the Stripe webhook's one function: each event once, never backwards")
+# Before the next line takes everything away: 0015 itself closes its table to the key.
+service_refused("E1a: the events applied are closed to the service-role key: only the function reads and writes them",
+                "select * from public.stripe_events")
+check("E1a: …and RLS is on, with no policy, as the second lock",
+      su("""select c.relrowsecurity and not exists (select 1 from pg_policy p where p.polrelid = c.oid)
+              from pg_class c where c.oid = 'public.stripe_events'::regclass""")[0][0])
+# The live project gives service_role nothing on public's tables (D3b). The stub
+# gives it everything, so take that away: apply_billing() has to work without it.
+su("revoke all on all tables in schema public from service_role")
+service_refused("E1a: as on the live project, the service-role key can't write a plan itself",
+                "update public.subscriptions set plan = 'pro'")
+
+E1_T0 = su("select date_trunc('second', now()) - interval '1 hour'")[0][0]
+E1_PERIOD = E1_T0 + timedelta(days=30)
+E1_CALL = """select public.apply_billing(
+               p_event_id => %s, p_event_type => %s, p_event_created => %s::timestamptz,
+               p_team_id => %s::uuid, p_customer_id => %s, p_subscription_id => %s, p_status => %s,
+               p_seats => %s::int, p_current_period_end => %s::timestamptz, p_cancel_at => %s::timestamptz,
+               p_past_due_since => %s::timestamptz, p_addon_packs => %s::text[])"""
+e1_n = 0
+
+
+def e1_at(seconds):
+    return E1_T0 + timedelta(seconds=seconds)
+
+
+def e1_args(team, at, sub="sub_A", status="active", seats=3, addons=(), event=None,
+            kind="customer.subscription.updated", cancel_at=None, past_due_since=None, customer="cus_A"):
+    """What the webhook sends for one event, as E1_CALL's parameters."""
+    global e1_n
+    if event is None:
+        e1_n += 1
+        event = f"evt_e1_{e1_n}"
+    return [event, kind, e1_at(at), team, customer, sub, status, seats,
+            E1_PERIOD, cancel_at, past_due_since, list(addons)]
+
+
+def e1_bill(team, at, **kw):
+    """One event, sent with the service-role key. Returns (event id, result)."""
+    args = e1_args(team, at, **kw)
+    return args[0], as_service(E1_CALL, args)[0][0]
+
+
+def e1_plan(team):
+    return su("""select plan, status, seats, current_period_end, cancel_at, past_due_since,
+                        stripe_customer_id, stripe_subscription_id, updated_at
+                   from public.subscriptions where team_id = %s""", [team])[0]
+
+
+def e1_packs(team):
+    return su("select pack_id, source from public.team_packs where team_id = %s order by pack_id", [team])
+
+
+def e1_notices(team):
+    return [r[0] for r in su("""select payload from public.team_notices
+                                 where team_id = %s and kind = 'packs_removed' order by created_at""", [team])]
+
+
+def e1_outcome(event):
+    rows = su("select outcome from public.stripe_events where id = %s", [event])
+    return rows[0][0] if rows else None
+
+
+E1_EVENTS = lambda: su("select count(*) from public.stripe_events")[0][0]
+
+E1_U = user("e1-owner@billing.test")
+E1_T = one(E1_U, "select id from public.create_organisation('Billing Sparks', 'provider', 'vic_rental')")
+E1_ONE = "select public.apply_billing('evt_x', 'checkout.session.completed', now(), %s, 'cus_x', 'sub_x', 'active', 9)"
+refused("E1a: a signed-in owner can't call it for their own team", E1_U, E1_ONE, [E1_T], sqlstate="42501")
+refused("E1a: …nor can anyone signed out", None, E1_ONE, [E1_T], sqlstate="42501")
+refused("E1a: the events applied are closed to members", E1_U, "select * from public.stripe_events", sqlstate="42501")
+refused("E1a: …and to anyone signed out", None, "select * from public.stripe_events", sqlstate="42501")
+check("E1a: a new team starts on Free", e1_plan(E1_T)[:2] == ("free", "active"))
+
+# The first event, then the same one again.
+E1_FIRST, r = e1_bill(E1_T, 0, kind="checkout.session.completed", seats=3, addons=["qld_electrical"])
+row = e1_plan(E1_T)
+check("E1a: the first event applies: Pro, 3 seats, the period end and the Stripe ids",
+      r["outcome"] == "applied" and r["is_pro"] is True and row[:4] == ("pro", "active", 3, E1_PERIOD)
+      and row[6:8] == ("cus_A", "sub_A") and e1_outcome(E1_FIRST) == "applied", f"{r} {row[:8]}")
+check("E1a: …and the add-on it pays for, beside the starter",
+      e1_packs(E1_T) == [("qld_electrical", "addon"), ("vic_rental", "starter")] and r["packs_added"] == ["qld_electrical"],
+      str(e1_packs(E1_T)))
+kinds = {k for (k,) in su("select kind from public.team_templates where team_id = %s", [E1_T])}
+check("E1a: …with the rows the add-on's lists save into", {"qld_smoke_alarm", "qld_electrical_safety"} <= kinds, str(sorted(kinds)))
+ent = one(E1_U, "select public.team_entitlements(%s)", [E1_T])
+check("E1a: …and the app sees Pro with the add-on", ent["is_pro"] and ent["seat_limit"] == 3 and "qld_electrical" in ent["packs"], json.dumps(ent))
+_, E1_LOC1 = add_site(E1_U, E1_T, "Billing One")
+_, E1_LOC2 = add_site(E1_U, E1_T, "Billing Two")
+start_visit(E1_U, E1_T, E1_LOC1, "qld_smoke_alarm")
+check("E1a: …so a visit under it starts (limits are on in this run)", True)
+
+before, n = e1_plan(E1_T), E1_EVENTS()
+_, r = e1_bill(E1_T, 0, event=E1_FIRST, seats=9, addons=[])
+check("E1a: the same event again changes nothing, even sent with other values",
+      r["outcome"] == "duplicate" and e1_plan(E1_T) == before and E1_EVENTS() == n
+      and e1_packs(E1_T) == [("qld_electrical", "addon"), ("vic_rental", "starter")], f"{r} {e1_plan(E1_T)[:3]}")
+
+# Out of order.
+e1_bill(E1_T, 20, seats=5, addons=["qld_electrical"])
+check("E1a: a newer event applies (5 seats)", e1_plan(E1_T)[2] == 5)
+before = e1_plan(E1_T)
+E1_OLD, r = e1_bill(E1_T, 10, status="canceled", seats=None, addons=[])
+check("E1a: an older event after a newer one is ignored, and kept as older",
+      r["outcome"] == "older" and e1_plan(E1_T) == before and e1_outcome(E1_OLD) == "older"
+      and ("qld_electrical", "addon") in e1_packs(E1_T), f"{r} {e1_plan(E1_T)[:3]}")
+_, r = e1_bill(E1_T, 20, seats=6, addons=["qld_electrical"])
+check("E1a: one made in the same second as the last one applied still applies",
+      r["outcome"] == "applied" and e1_plan(E1_T)[2] == 6, str(r))
+
+# A declined card, Stripe retrying, then paid.
+_, r = e1_bill(E1_T, 30, kind="invoice.payment_failed", status="past_due", seats=6,
+               past_due_since=e1_at(29), addons=["qld_electrical"])
+row = e1_plan(E1_T)
+check("E1a: a declined card sets past due from the failed invoice, still Pro inside the 7 days",
+      row[1] == "past_due" and row[5] == e1_at(29) and r["is_pro"] is True, f"{row[:6]} {r}")
+check("E1a: …and the app sees the deadline",
+      one(E1_U, "select public.team_entitlements(%s)", [E1_T])["past_due_until"] is not None)
+e1_bill(E1_T, 40, status="past_due", seats=6, addons=["qld_electrical"])
+check("E1a: a later event while still past due doesn't restart the 7 days", e1_plan(E1_T)[5] == e1_at(29), str(e1_plan(E1_T)[5]))
+e1_bill(E1_T, 50, kind="invoice.paid", status="active", seats=6, addons=["qld_electrical"])
+row = e1_plan(E1_T)
+check("E1a: paid clears it", row[1] == "active" and row[5] is None, str(row[:6]))
+e1_bill(E1_T, 60, kind="invoice.payment_failed", status="past_due", seats=6, addons=["qld_electrical"])
+check("E1a: declined again with no invoice time: the 7 days run from the event's own time",
+      e1_plan(E1_T)[5] == e1_at(60), str(e1_plan(E1_T)[5]))
+e1_bill(E1_T, 70, kind="invoice.paid", status="active", seats=6, addons=["qld_electrical"])
+_, r = e1_bill(E1_T, 65, kind="invoice.payment_failed", status="past_due", seats=6, addons=["qld_electrical"])
+row = e1_plan(E1_T)
+check("E1a: a late 'declined' arriving after the payment that followed it changes nothing",
+      r["outcome"] == "older" and row[1] == "active" and row[5] is None, f"{r} {row[:6]}")
+
+# Cancelling at the end of the period, and changing their mind.
+e1_bill(E1_T, 80, cancel_at=E1_PERIOD, seats=6, addons=["qld_electrical"])
+row = e1_plan(E1_T)
+check("E1a: cancel_at and the period end land, and it's Pro until then",
+      row[3] == E1_PERIOD and row[4] == E1_PERIOD and row[0] == "pro"
+      and one(E1_U, "select public.team_entitlements(%s)", [E1_T])["cancel_at"] is not None, str(row[:6]))
+e1_bill(E1_T, 85, cancel_at=None, seats=6, addons=["qld_electrical"])
+check("E1a: …and un-cancelling clears it", e1_plan(E1_T)[4] is None)
+
+# Add-ons: added, dropped, and the starter never touched.
+_, r = e1_bill(E1_T, 90, seats=6, addons=["qld_electrical", "electrical_general", "vic_rental", "core", "nope"])
+check("E1a: an add-on is added; the starter named as an add-on stays the starter",
+      e1_packs(E1_T) == [("electrical_general", "addon"), ("qld_electrical", "addon"), ("vic_rental", "starter")]
+      and r["packs_added"] == ["electrical_general"], f"{e1_packs(E1_T)} {r}")
+check("E1a: …and a pack that doesn't exist, or core, is skipped and reported",
+      r["unknown_packs"] == ["core", "nope"], str(r))
+_, r = e1_bill(E1_T, 100, seats=6, addons=["electrical_general", "vic_rental"])
+check("E1a: an add-on dropped from the subscription is removed",
+      e1_packs(E1_T) == [("electrical_general", "addon"), ("vic_rental", "starter")] and r["packs_removed"] == ["qld_electrical"],
+      f"{e1_packs(E1_T)} {r}")
+check("E1a: …with a notice for the owners and admins",
+      e1_notices(E1_T) == [{"packs": ["qld_electrical"], "reason": "addon_cancelled"}], str(e1_notices(E1_T)))
+check("E1a: …the visit started under it stays", su("select count(*) from public.visits where team_id = %s and kind = 'qld_smoke_alarm'", [E1_T])[0][0] == 1)
+refused("E1a: …but a new one under it is refused with the upgrade code", E1_U,
+        "insert into public.visits (team_id, location_id, kind) values (%s, %s, 'qld_smoke_alarm')", [E1_T, E1_LOC2], sqlstate="PT402")
+
+# A second subscription for the same team.
+before, packs_before = e1_plan(E1_T), e1_packs(E1_T)
+E1_OTHER, r = e1_bill(E1_T, 110, sub="sub_B", seats=1, addons=["av"])
+check("E1a: an event about another subscription than the team's changes nothing, and is kept for M.D.",
+      r["outcome"] == "other_subscription" and e1_plan(E1_T) == before and e1_packs(E1_T) == packs_before
+      and e1_outcome(E1_OTHER) == "other_subscription", str(r))
+
+# The subscription ends. Stripe still lists its items on a deleted subscription.
+_, r = e1_bill(E1_T, 120, kind="customer.subscription.deleted", status="canceled", seats=6,
+               addons=["electrical_general", "vic_rental"])
+row = e1_plan(E1_T)
+check("E1a: when it ends the team is on Free, the subscription cleared and the customer kept",
+      row[:2] == ("free", "canceled") and row[7] is None and row[6] == "cus_A" and r["is_pro"] is False, f"{row[:8]} {r}")
+check("E1a: …its add-ons are removed and the starter stays",
+      e1_packs(E1_T) == [("vic_rental", "starter")], str(e1_packs(E1_T)))
+check("E1a: …with a notice saying the subscription ended",
+      e1_notices(E1_T)[-1] == {"packs": ["electrical_general"], "reason": "subscription_ended"}, str(e1_notices(E1_T)))
+check("E1a: …and members, visits and sites stay",
+      su("select count(*) from public.visits where team_id = %s", [E1_T])[0][0] == 1
+      and su("select count(*) from public.team_members where team_id = %s", [E1_T])[0][0] == 1)
+
+_, r = e1_bill(E1_T, 130, sub="sub_B", kind="checkout.session.completed", seats=2, addons=["av"])
+row = e1_plan(E1_T)
+check("E1a: the team's next subscription is taken up once the last one ended",
+      r["outcome"] == "applied" and row[:3] == ("pro", "active", 2) and row[7] == "sub_B"
+      and ("av", "addon") in e1_packs(E1_T), f"{r} {row[:8]}")
+_, r = e1_bill(E1_T, 140, sub="sub_B", seats=None, addons=["av"])
+row = e1_plan(E1_T)
+check("E1a: a live subscription with no Pro seats in it isn't Pro, and add-ons need Pro",
+      row[0] == "free" and r["is_pro"] is False and e1_packs(E1_T) == [("vic_rental", "starter")] and row[7] == "sub_B",
+      f"{row[:8]} {e1_packs(E1_T)}")
+e1_bill(E1_T, 150, sub="sub_B", seats=2, addons=["av"])
+check("E1a: …and with them back it's Pro with its add-on again",
+      e1_plan(E1_T)[0] == "pro" and ("av", "addon") in e1_packs(E1_T))
+_, r = e1_bill(E1_T, 160, sub="sub_B", status="unpaid", seats=2, addons=["av"])
+check("E1a: a status that isn't active, trialing or past due (unpaid here) is Free, without add-ons",
+      e1_plan(E1_T)[0] == "free" and r["is_pro"] is False and e1_packs(E1_T) == [("vic_rental", "starter")])
+
+# Two deliveries for one team at the same moment: the newer one is being applied,
+# not committed yet, when an older one arrives. The older one has to wait, then
+# see the newer one, rather than decide on what was there before.
+E1_C1 = psycopg.connect(DSN, autocommit=True)
+E1_C2 = psycopg.connect(DSN, autocommit=True)
+e1_race = {}
+
+
+def e1_second():
+    try:
+        with E1_C2.transaction():
+            E1_C2.execute("set local role service_role")
+            e1_race["second"] = E1_C2.execute(E1_CALL, e1_args(E1_T, 190, sub="sub_B", status="canceled")).fetchone()[0]
+    except psycopg.Error as e:
+        e1_race["second"] = f"{e.sqlstate}: {str(e).splitlines()[0]}"
+
+
+with E1_C1.transaction():
+    E1_C1.execute("set local role service_role")
+    E1_C1.execute(E1_CALL, e1_args(E1_T, 200, sub="sub_B", seats=2, addons=["av"]))
+    e1_thread = threading.Thread(target=e1_second)
+    e1_thread.start()
+    e1_thread.join(1.5)
+    e1_race["waited"] = e1_thread.is_alive()
+e1_thread.join(15)
+E1_C1.close()
+E1_C2.close()
+check("E1a: two events for one team at once: the second waits for the first", e1_race["waited"])
+check("E1a: …then sees it's older, and the newer state stands",
+      isinstance(e1_race.get("second"), dict) and e1_race["second"]["outcome"] == "older"
+      and e1_plan(E1_T)[:3] == ("pro", "active", 2) and ("av", "addon") in e1_packs(E1_T),
+      f"{e1_race.get('second')} {e1_plan(E1_T)[:3]}")
+
+# Comped: the legacy team. Its plan is Pro for free, permanently.
+E1_COMPED = lambda: su("""select plan, status, seats, monthly_visit_limit, comped, cancel_at, past_due_since, current_period_end
+                            from public.subscriptions where team_id = %s""", [T0])[0]
+comped_before = E1_COMPED()
+_, r = e1_bill(T0, 0, sub="sub_C", customer="cus_C", status="past_due", seats=2, cancel_at=E1_PERIOD,
+               addons=["av", "vic_rental"])
+check("E1a: a comped team's plan is never changed by Stripe",
+      E1_COMPED() == comped_before and comped_before[:5] == ("pro", "active", None, None, True), str(E1_COMPED()))
+check("E1a: …each team's events are ordered on their own (this one's first is older than the other team's last)",
+      r["outcome"] == "applied", str(r))
+check("E1a: …it can hold a paid add-on, and its comped pack stays comped",
+      e1_packs(T0) == [("av", "comped"), ("vic_rental", "addon")]
+      and su("select stripe_customer_id from public.subscriptions where team_id = %s", [T0])[0][0] == "cus_C", str(e1_packs(T0)))
+# Stripe still lists its items on a deleted subscription.
+_, r = e1_bill(T0, 10, sub="sub_C", customer="cus_C", status="canceled", addons=["av", "vic_rental"])
+check("E1a: when that ends, the add-on goes and the comped pack and plan stay",
+      E1_COMPED() == comped_before and e1_packs(T0) == [("av", "comped")] and r["is_pro"] is True, f"{e1_packs(T0)} {r}")
+
+# A landlord's Pro holds no packs.
+E1_L = one(E1_U, "select id from public.create_organisation('Billing Rentals', 'landlord')")
+_, r = e1_bill(E1_L, 0, sub="sub_L", customer="cus_L", seats=1, addons=["av"])
+check("E1a: a landlord account gets Pro, and no packs",
+      e1_plan(E1_L)[:3] == ("pro", "active", 1) and e1_packs(E1_L) == [], f"{e1_plan(E1_L)[:3]} {e1_packs(E1_L)}")
+
+# A team somehow without a plan row still gets one.
+E1_BARE = one(E1_U, "select id from public.create_organisation('Billing Bare', 'provider', 'av')")
+su("delete from public.subscriptions where team_id = %s", [E1_BARE])
+_, r = e1_bill(E1_BARE, 0, sub="sub_D", customer="cus_D", seats=2)
+check("E1a: a team with no plan row gets one, and the event applies to it",
+      r["outcome"] == "applied" and e1_plan(E1_BARE)[:3] == ("pro", "active", 2), str(r))
+
+# Events it can't place.
+E1_NOBODY, r = e1_bill(uuid.uuid4(), 0, sub="sub_Z")
+check("E1a: an event for a team that doesn't exist is kept, and changes nothing",
+      r["outcome"] == "unknown_team" and e1_outcome(E1_NOBODY) == "unknown_team", str(r))
+_, r = e1_bill(uuid.uuid4(), 0, sub="sub_Z", event=E1_NOBODY)
+check("E1a: …sent again, it's a duplicate", r["outcome"] == "duplicate", str(r))
+_, r = e1_bill(None, 0, sub="sub_Z")
+check("E1a: …and so is one naming no team", r["outcome"] == "unknown_team", str(r))
+for e1_missing, e1_given in (("event id", ["", "t", e1_at(0)]), ("event time", ["evt_y", "t", None])):
+    try:
+        as_service(E1_CALL, e1_given + [E1_T, "cus_A", "sub_B", "active", 2, None, None, None, []])
+        check(f"E1a: a call with no {e1_missing} is refused", False, "it was allowed")
+    except psycopg.Error as e:
+        check(f"E1a: a call with no {e1_missing} is refused", e.sqlstate == "22023", f"{e.sqlstate}: {str(e).splitlines()[0]}")
+check("E1a: all of it with no table privilege for the service-role key",
+      su("""select not has_table_privilege('service_role', 'public.subscriptions', 'select, insert, update, delete')
+                and not has_table_privilege('service_role', 'public.team_packs', 'select, insert, update, delete')
+                and not has_table_privilege('service_role', 'public.team_notices', 'select, insert, update, delete')
+                and not has_table_privilege('service_role', 'public.stripe_events', 'select, insert, update, delete')""")[0][0])
+
+n = E1_EVENTS()
+run_file(NEW / "0015_billing.sql")   # re-run last, after every other file's re-runs
+_, r = e1_bill(E1_T, 0, event=E1_FIRST)
+check("E1a: 0015 re-runs: the events applied are kept, so the first is still a duplicate",
+      r["outcome"] == "duplicate" and E1_EVENTS() == n, str(r))
+refused("E1a: …and still nobody but the webhook's key can call it", E1_U, E1_ONE, [E1_T], sqlstate="42501")
 
 print(f"\n{passes} passed, {failures} failed")
 sys.exit(1 if failures else 0)
