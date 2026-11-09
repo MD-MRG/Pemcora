@@ -176,7 +176,9 @@ writing itself.
 ## Products and prices
 
 No trial (Free already lets a team try Pemcora) and monthly prices only. All in Australian
-dollars, **GST included** (Stripe calls this "inclusive" tax behaviour).
+dollars. Pemcora isn't registered for GST (M.D., 9 November), so the price is the whole price,
+with no GST in it or on top. Each price is still made with tax behaviour **"inclusive"**, so
+registering later means attaching a GST rate, not changing every price.
 
 | Product | Price | Billed | Quantity | Lookup key |
 |---|---|---|---|---|
@@ -205,16 +207,22 @@ old one until moved. Yearly prices can be added later the same way (`pro_seat_ye
 The app shows prices read from Stripe through `billing`, so the price is written in one
 place only.
 
-**GST is your accounting decision, not code.** If Pemcora is registered for GST, invoices
-must show the GST. Two ways:
+**GST: not registered (M.D., 9 November).** So, for now:
 
-- **Stripe Tax:** add your Australian GST registration in Stripe Tax, and `billing` turns on
-  automatic tax. Stripe charges a small fee per payment.
+- no Stripe Tax and no tax rate, on Checkout or on invoices;
+- A$29 and A$15 are the whole prices;
+- neither the app nor an invoice says "GST included" or shows a GST line;
+- the ABN goes in Stripe's invoice settings, so it's on every invoice.
+
+If Pemcora registers later, there are two ways, and nothing about the prices changes:
+
+- **Stripe Tax:** add the GST registration in Stripe Tax, and `billing` turns on automatic
+  tax. Stripe charges a small fee per payment.
 - **One manual tax rate:** "GST 10%, inclusive", attached to every payment. No fee; fine
   while every customer is Australian.
 
-If Pemcora isn't registered for GST, the price is simply the price. Either way, add the ABN
-to Stripe's invoice settings. Tell Claude which one before E1c is finished (question 1).
+Either way the prices, already "inclusive", then include the GST, and the app and invoices
+say so.
 
 ---
 
@@ -321,7 +329,7 @@ team Pro, which is how the whole loop gets tested before the limits matter.
 | E1c: `billing` | The two secrets in Supabase |
 | E1d: the app | Deploys both functions |
 | E1e: the click-by-click setup | Tests in test mode, with test cards |
-| E2–E5: notices, banners' links, emails | Decides GST (question 1); goes live at E6 |
+| E2–E5: notices, banners' links, emails | Goes live at E6 |
 
 ## Known limits
 
@@ -333,7 +341,7 @@ team Pro, which is how the whole loop gets tested before the limits matter.
 
 ## Questions for M.D.
 
-1. **GST:** Stripe Tax, one manual GST rate, or not registered? Needed before E1c is finished.
+1. **GST:** answered (9 November): not registered. See "Products and prices".
 2. **Comped teams and packs:** can a comped team (your own) buy a $15 pack without paying for
    Pro seats? The database already handles it. Suggested: yes, since it already has Pro.
 3. **Adding a pack mid-month to a team on Pro:** charged pro rata on the next invoice

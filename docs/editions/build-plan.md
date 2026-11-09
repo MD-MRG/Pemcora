@@ -1753,7 +1753,10 @@ another: a phone or tablet that was lost, or a laptop or PC that was lost, stole
 > **M.D.'s note (9 November): D1 and D2 settled.**
 >
 > - Pro is $29 per seat a month. An add-on pack is $15 a team a month, whatever the team's
->   size. Both in Australian dollars, GST included.
+>   size. Both in Australian dollars. Pemcora isn't registered for GST, so that's the whole
+>   price: no tax on Checkout or invoices, and nowhere says "GST included". The prices are
+>   still made "inclusive" in Stripe, so registering later attaches a rate without changing
+>   them. The ABN goes on invoices.
 > - Add-ons need Pro: a Free team keeps its one starter pack, and buying another comes with
 >   upgrading.
 > - Landlord and agency accounts get the same Pro at the same price per seat.
@@ -1766,7 +1769,8 @@ another: a phone or tablet that was lost, or a laptop or PC that was lost, stole
 >     SQL tests.
 >   - E1b: the `stripe-webhook` Edge Function, which checks Stripe's signature.
 >   - E1c: a `billing` Edge Function for Checkout and the customer portal, for owners and
->     admins only (D9), using the caller's own login.
+>     admins only (D9), using the caller's own login. No automatic tax and no tax rate while
+>     Pemcora isn't registered for GST.
 >   - E1d: the app: the upgrade sheet, sign-up add-ons with their prices, coming back from
 >     paying, and "Manage billing".
 >   - E1e: a step-by-step Stripe setup in test mode, for M.D. to do.
@@ -1951,7 +1955,7 @@ Northern Territory, and for Queensland's electrical check:
 
 | # | Decision | Default in this plan |
 |---|---|---|
-| D1 | Pricing for Pro per seat and for add-on packs | settled with M.D. (9 November): Pro $29 per seat a month, an add-on pack $15 a team a month, in AUD including GST. Landlords and agencies get the same Pro |
+| D1 | Pricing for Pro per seat and for add-on packs | settled with M.D. (9 November): Pro $29 per seat a month, an add-on pack $15 a team a month, in AUD. Pemcora isn't registered for GST, so that's the whole price (prices made "inclusive" in Stripe for later). Landlords and agencies get the same Pro |
 | D2 | Can a Free team buy an add-on, or do add-ons need Pro? | add-ons need Pro: confirmed with M.D. (9 November) |
 | D3 | A Victorian electrical check and smoke alarm check at the same house on the same day | 2 inspections |
 | D4 | After Pro ends, visits still open | stay editable |
