@@ -1,8 +1,9 @@
 # Stripe in Pemcora: how billing works
 
 **Status (9 November 2026).** E1a is built: migration `supabase/migrations/0015_billing.sql`
-with `apply_billing()`, tested locally, **not applied yet**. E1b (`stripe-webhook`), E1c
-(`billing`), E1d (the app) and E1e (the full setup steps) come next. This page is kept up to
+with `apply_billing()`, tested locally, **not applied yet**. E1b is built:
+`supabase/functions/stripe-webhook`, tested in Node, **not deployed yet**. E1c (`billing`),
+E1d (the app) and E1e (the full setup steps) come next. This page is kept up to
 date as each one lands. Nothing here is switched on: `app_settings.enforce_limits` stays
 `false` until E6.
 
@@ -241,8 +242,9 @@ These are the outline. E1e turns them into click-by-click steps. Everything star
    - events: `checkout.session.completed`, `customer.subscription.created`,
      `customer.subscription.updated`, `customer.subscription.deleted`,
      `invoice.payment_failed`, `invoice.paid`
-   - note the API version it shows, and tell Claude (E1b reads the subscription in that
-     version's shape);
+   - note the API version it shows. The webhook reads both the older and the newer shape of
+     a subscription and an invoice, so any recent version works; to pin one, set it as the
+     function secret `STRIPE_API_VERSION` (for example `2025-03-31.basil`);
    - copy its **signing secret** (starts `whsec_`).
 6. **Secret key** (Developers → API keys): the secret key (starts `sk_test_`), or a
    restricted key with only what the functions need (E1e lists the permissions).

@@ -1813,6 +1813,29 @@ another: a phone or tablet that was lost, or a laptop or PC that was lost, stole
     packs. E2's notice still needs E5 to be shown and emailed.
   - Known: between day 7 of a declined card and Stripe ending the subscription, the team is
     Free but keeps its add-on packs. With retries finishing within 7 days that's hours.
+- How E1b (`stripe-webhook`) came out:
+  - It checks Stripe's signature over the body exactly as received, with
+    `STRIPE_WEBHOOK_SECRET`, before reading anything: HMAC-SHA256 over `<time>.<body>`, any
+    one of the header's `v1` signatures matching (a secret being rolled), and the time within
+    5 minutes either way. Anything else is answered 400 and nothing is read or written. Web
+    Crypto only, no Stripe library.
+  - It listens to the six events in `stripe.md`. Any other, or one about no subscription (a
+    one-off payment), is answered 200 and left alone.
+  - For the rest it reads the subscription fresh from Stripe with `STRIPE_SECRET_KEY`, and
+    calls `apply_billing()` with the service-role key: the team from the subscription's
+    `team_id` metadata (or the Checkout's, for a subscription that doesn't carry it yet),
+    Stripe's own status, the Pro seats (`pro_seat_monthly`'s quantity) and add-on packs
+    (`pack_<id>_monthly`), the period end, the cancel date (its own, or the period end when
+    set to cancel then), and for a declined payment, when it was declined. Both of Stripe's
+    API shapes are read (an invoice's subscription and the period end moved in 2025);
+    `STRIPE_API_VERSION`, if set, pins one.
+  - Every outcome `apply_billing()` keeps (`applied`, `duplicate`, `older`,
+    `other_subscription`, `unknown_team`) answers 200, so Stripe stops sending it; the ones
+    that need a person, and a pack it doesn't know, are logged as warnings. Stripe
+    unreachable, Stripe refusing the read, or the database refusing answers 500, and Stripe
+    sends the event again.
+  - Deployed with `--no-verify-jwt`, since Stripe sends no Supabase login: the signature is
+    the check. Not deployed yet.
 
 #### E2. Downgrade (M.D.'s note in 2.6)
 
@@ -1847,6 +1870,13 @@ starter pack. Built into `apply_billing()` with E1a (0015).
 - Retire `create_team()` and the AV fallback in `provision_team()`, in a new migration. The
   app stopped calling it at B5. Point the test suites that still use it at
   `create_organisation()` first.
+- Test that a Free team can't get a new report out of a past visit (M.D., 9 Nov). A visit's
+  site can't be moved (`gate_visit_identity`), but the site's own address and name can still
+  be edited. Try, on a Free team with its allowance used: rename the site, reopen last
+  month's visit, change the answers and export or send. If that gives what passes for a new
+  inspection, close it before the limits go on, by keeping the site as it was when the visit
+  started on the report, or by limiting reopening on Free. Ask M.D. which. Exporting stays
+  unlimited: it makes a revision of a counted visit, and a PDF can be emailed by hand anyway.
 - With M.D.'s go-ahead: `update public.app_settings set enforce_limits = true;`
 
 ### Phase F — Reminders (M.D.'s note in 2.8)

@@ -368,6 +368,21 @@ owner, with no reminder switches (31 checks).
 node tests/landlord-checks.mjs
 ```
 
+`stripe-webhook.mjs` is step E1b, in Node with no dev server, like `deliver-report.mjs`: it loads
+the function's own `index.ts` with stand-ins for `Deno`, Stripe's API and the database, and
+signs events with Node's own HMAC rather than the function's. Nothing is read or written for an
+event with no signature, another secret's, one changed after signing, or one over 5 minutes old
+(or ahead). Only the six events it listens to, and only subscription ones, are applied; the
+subscription is read fresh from Stripe with the secret key, in both of Stripe's API shapes. Its
+`apply_billing()` arguments are checked field by field (team from the subscription, Stripe's own
+status, Pro seats and packs by lookup key, period end, cancel date, when a payment was declined),
+and it's called with the service-role key. Every outcome `apply_billing()` keeps answers 200;
+Stripe or the database failing answers 500. No secret appears in what it logs (51 checks).
+
+```
+node tests/stripe-webhook.mjs
+```
+
 `devices-e2e.mjs` is the live run for C5, like `offline-e2e.mjs`: not in `npm test`, and
 only run by M.D., with a test account, once 0010 is applied. It signs in four times, lists
 the logins, ends one from another and the rest at once, checks the ended ones can't renew

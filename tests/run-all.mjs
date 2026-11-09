@@ -59,6 +59,7 @@ const SUITES = [
   'reports',
   'properties',
   'landlord-checks',
+  'stripe-webhook',
 ]
 
 // Fail fast and clearly. Without this, every suite times out one after another
