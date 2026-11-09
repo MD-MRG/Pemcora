@@ -1840,6 +1840,32 @@ another: a phone or tablet that was lost, or a laptop or PC that was lost, stole
     sends the event again.
   - Deployed with `--no-verify-jwt`, since Stripe sends no Supabase login: the signature is
     the check. Not deployed yet.
+- How E1c (`billing`) came out:
+  - Three actions, each as the person calling, with their own login: `prices` (anyone signed
+    in, since sign-up shows them before there's a team), `checkout` and `portal` (owners and
+    admins of the team, as `is_team_admin()` says; D9). It never uses the service-role key and
+    writes nothing to the database: the webhook does that from Stripe's events.
+  - `prices`: Pro and each pack, read from Stripe by lookup key, so a price is written in one
+    place. Inactive prices aren't on sale.
+  - `checkout` follows D1 and D2: Pro per seat (1 to 200), a pack per team, and packs only
+    together with Pro. A comped team (Pro for free) buys packs alone, under its own customer.
+    A landlord or agency buys Pro and no packs. A pack the team holds, by any source, isn't
+    sold again. Checkout carries the team's id on the session and on the subscription it makes,
+    the team's Stripe customer when it has one (else the payer's email), and no tax: Pemcora
+    isn't registered for GST. It sends people back to `INVITE_APP_URL` with `?billing=done` or
+    `?billing=cancelled`, for E1d.
+  - A team already on a live subscription doesn't start a second one: a pack is added to it,
+    charged pro rata on the next invoice (Stripe's default), and the same pack twice within a
+    minute is added once. Seats change in the portal.
+  - `portal`: Stripe's customer portal for the team's customer; a team that hasn't paid yet is
+    told there's nothing to manage.
+  - Refusals come back with a code the app can tell apart (`not_admin`, `packs_need_pro`,
+    `use_portal`, `already_held`, …). Stripe's own error message stays in the log; the person
+    sees plain words.
+  - M.D.'s questions 2 and 3 in `stripe.md` were built as suggested: a comped team can buy a
+    pack, and a pack added mid-month is charged on the next invoice. Either is a small change.
+  - Deployed with `supabase functions deploy billing` (the login check stays on). Not deployed
+    yet.
 
 #### E2. Downgrade (M.D.'s note in 2.6)
 

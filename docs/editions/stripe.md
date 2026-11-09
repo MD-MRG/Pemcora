@@ -2,8 +2,9 @@
 
 **Status (9 November 2026).** E1a is built: migration `supabase/migrations/0015_billing.sql`
 with `apply_billing()`, tested locally, **not applied yet**. E1b is built:
-`supabase/functions/stripe-webhook`, tested in Node, **not deployed yet**. E1c (`billing`),
-E1d (the app) and E1e (the full setup steps) come next. This page is kept up to
+`supabase/functions/stripe-webhook`, tested in Node, **not deployed yet**. E1c is built:
+`supabase/functions/billing`, tested in Node, **not deployed yet**. E1d (the app) and E1e (the
+full setup steps) come next. This page is kept up to
 date as each one lands. Nothing here is switched on: `app_settings.enforce_limits` stays
 `false` until E6.
 
@@ -343,6 +344,7 @@ team Pro, which is how the whole loop gets tested before the limits matter.
 
 1. **GST:** answered (9 November): not registered. See "Products and prices".
 2. **Comped teams and packs:** can a comped team (your own) buy a $15 pack without paying for
-   Pro seats? The database already handles it. Suggested: yes, since it already has Pro.
+   Pro seats? Built as suggested in E1c: yes, since it already has Pro. Say if not.
 3. **Adding a pack mid-month to a team on Pro:** charged pro rata on the next invoice
-   (Stripe's default), or straight away? Suggested: on the next invoice.
+   (Stripe's default), or straight away? Built as suggested in E1c: on the next invoice. Say if
+   not.

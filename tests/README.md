@@ -383,6 +383,20 @@ Stripe or the database failing answers 500. No secret appears in what it logs (5
 node tests/stripe-webhook.mjs
 ```
 
+`billing.mjs` is step E1c, in Node with no dev server: `checkout.js`'s rules, then the function's
+own `index.ts` with stand-ins for `Deno`, the Supabase client (as the caller) and Stripe's API.
+Only owners and admins buy or manage, as `is_team_admin()` says; an admin check that answers
+nothing refuses too. Pro is per seat (1 to 200), a pack per team, and packs only with Pro; a
+comped team buys packs alone; a landlord buys Pro but no packs; a held pack isn't sold again; a
+team on a live subscription gets packs added to it pro rata, once a minute whatever the taps, and
+changes seats in the portal. Checkout carries the team on the session and the subscription, the
+team's customer when it has one, and no tax. Prices come from Stripe by lookup key, inactive ones
+left out. Stripe's own error stays in the log; no secret leaves the function (51 checks).
+
+```
+node tests/billing.mjs
+```
+
 `devices-e2e.mjs` is the live run for C5, like `offline-e2e.mjs`: not in `npm test`, and
 only run by M.D., with a test account, once 0010 is applied. It signs in four times, lists
 the logins, ends one from another and the rest at once, checks the ended ones can't renew
