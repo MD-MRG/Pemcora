@@ -3,11 +3,13 @@
 // their real work with a session, and the suites run without one. Served by the dev
 // server; nothing in src/ imports it, so it never reaches a build.
 import { createRoot } from 'react-dom/client'
+import { HashRouter } from 'react-router-dom'
 import { AuthContext } from '../../src/context/auth.js'
 import { TeamContext } from '../../src/context/team.js'
 import { visitSheet } from '../../src/lib/entitlements.js'
 import StarterPackCard from '../../src/components/StarterPackCard.jsx'
 import BillingCard from '../../src/components/BillingCard.jsx'
+import PlanBanners from '../../src/components/PlanBanners.jsx'
 import UpgradeSheet from '../../src/components/UpgradeSheet.jsx'
 import Teams from '../../src/pages/Teams.jsx'
 import TeamSetup from '../../src/screens/TeamSetup.jsx'
@@ -61,6 +63,14 @@ export const mountTeams = role => mount(role, <Teams />)
 export const mountStarterCard = role => mount(role, <StarterPackCard />)
 
 export const mountBillingCard = role => mount(role, <BillingCard />)
+
+export const mountPlanBanners = role =>
+  mount(
+    role,
+    <HashRouter>
+      <PlanBanners />
+    </HashRouter>,
+  )
 
 // With every choice open, or as the live site has them.
 export const mountTeamSetup = ({ allOpen = false } = {}) =>

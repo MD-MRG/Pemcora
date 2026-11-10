@@ -407,7 +407,11 @@ admins only): the plan, Pro's price for the seats chosen, packs with prices and 
 sign-up, Upgrade to Pro and Manage billing going to Stripe, and saying so when billing isn't set up.
 The upgrade sheet going to Checkout, for Pro or the missing pack. Sign-up: add-on prices, Checkout
 for the new team with one seat and the add-on, and only noting them when billing isn't set up. And
-coming back from a cancelled Checkout in the app itself (41 checks). The page checks need
+coming back from a cancelled Checkout in the app itself. Then step E4b, the declined-card banner:
+a member sees it with its deadline and is told an owner or admin can update the card; an owner
+and an admin get "Update the card", which opens the portal for the team; not set up, or refused,
+it says so in words and stays; and there's no banner when paying normally or past the deadline
+(52 checks). The page checks need
 `VITE_SUPABASE_URL` in `.env`, though nothing is sent there.
 
 ```

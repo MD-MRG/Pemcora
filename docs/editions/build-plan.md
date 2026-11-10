@@ -1976,6 +1976,15 @@ starter pack. Built into `apply_billing()` with E1a (0015).
     no second day 0; the banner still shows it.
   - Paid clears the failure time, so the rest stop. Declined again later starts from day 0.
   - E5 emails them, as E3's.
+- How E4b (the banner's link) came out:
+  - On a declined card the banner (B4) gains "Update the card" for owners and admins (D9),
+    the same as "Manage billing": it opens Stripe's customer portal for the team, where the
+    card is changed. The billing function checks the person is an owner or admin too.
+  - Everyone else sees the banner and "An owner or admin of the team can update it."
+  - Billing not set up says "Updating the card isn't open yet."; any other refusal is said in
+    its own words; either way the person stays in the app and can try again.
+  - Browser tests in `tests/billing-app.mjs` (a member, an owner and an admin; not set up; a
+    refusal; no banner when paying normally or past the deadline).
 
 #### E5. Notices (M.D.'s note in 2.7)
 

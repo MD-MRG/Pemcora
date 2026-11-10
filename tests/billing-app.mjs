@@ -19,6 +19,8 @@
  *     Upgrade with seats, Manage billing, packs to add, picks from sign-up
  *   - the upgrade sheet goes to Checkout
  *   - sign-up: add-ons show their prices and lead to Checkout for the new team
+ *   - a declined card (E4b): the banner's "Update the card" opens the portal, for
+ *     owners and admins only; everyone else is told who can
  */
 import { chromium } from 'playwright-core'
 import { testContext } from './harness.mjs'
@@ -52,7 +54,7 @@ const TEAM = '99999999-9999-4999-8999-999999999999'
 const CHECKOUT = 'https://checkout.stripe.test/c/pay/cs_test_1'
 const PORTAL = 'https://billing.stripe.test/p/session/bps_1'
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' }
-const server = { calls: [], missing: false, refuse: null, wanted: ['av'] }
+const server = { calls: [], missing: false, refuse: null, portalRefuse: null, wanted: ['av'] }
 const PRICES = { currency: 'aud', pro: 2900, packs: { av: 1500, vic_rental: 1500, qld_electrical: 1500, electrical_general: 1500 } }
 
 async function backend(route) {
@@ -69,7 +71,7 @@ async function backend(route) {
     server.calls.push(body)
     if (server.missing) return reply(404, { code: 'NOT_FOUND', message: 'Requested function was not found' })
     if (body.action === 'prices') return reply(200, PRICES)
-    if (body.action === 'portal') return reply(200, { url: PORTAL })
+    if (body.action === 'portal') return server.portalRefuse ? reply(400, server.portalRefuse) : reply(200, { url: PORTAL })
     if (server.refuse) return reply(400, server.refuse)
     return reply(200, { url: CHECKOUT })
   }
@@ -232,6 +234,56 @@ try {
     await page.getByRole('button', { name: 'Upgrade to Pro' }).click()
     log('…and Upgrade says it too, staying here', await until(async () => (await page.getByText('Paying for Pro isn’t open yet.').count()) === 2) && page.url().startsWith(BASE))
     server.missing = false
+
+    // ── A declined card: the banner's link (E4b) ─────────────────────────
+    const DECLINED = { ...PRO, pastDueUntil: new Date(Date.now() + 4 * 86400e3).toISOString() }
+    const banner = () => page.getByRole('status').filter({ hasText: "didn't go through" })
+    const cardButton = () => page.getByRole('button', { name: 'Update the card' })
+
+    await page.goto(BASE, { waitUntil: 'networkidle' })
+    await page.evaluate(async F => (await import(F)).mountPlanBanners('member'), FIXTURE)
+    await openTeam(DECLINED)
+    log('a declined card: a member sees the banner with its deadline',
+      await until(async () => /Update the card by \d+ \w+, or this team moves to the Free plan\./.test((await banner().textContent()) ?? '')))
+    log('…without the button, told who can update it',
+      (await cardButton().count()) === 0 && /An owner or admin of the team can update it\./.test(await banner().textContent()))
+
+    for (const role of ['owner', 'admin']) {
+      await page.goto(BASE, { waitUntil: 'networkidle' })
+      server.calls.length = 0
+      await page.evaluate(async ({ F, role }) => (await import(F)).mountPlanBanners(role), { F: FIXTURE, role })
+      await openTeam(DECLINED)
+      await until(async () => (await cardButton().count()) === 1)
+      log(`an ${role} gets "Update the card"`, (await cardButton().count()) === 1 && !/An owner or admin/.test(await banner().textContent()))
+      if (role === 'owner') await page.screenshot({ path: `${DIR}/declined-card-banner.png` })
+      await cardButton().click()
+      log("…which opens Stripe's portal for the team", await until(async () => page.url() === PORTAL)
+        && server.calls.length === 1 && server.calls[0].action === 'portal' && server.calls[0].teamId === TEAM, JSON.stringify(server.calls))
+    }
+
+    await page.goto(BASE, { waitUntil: 'networkidle' })
+    server.missing = true
+    await page.evaluate(async F => (await import(F)).mountPlanBanners('owner'), FIXTURE)
+    await openTeam(DECLINED)
+    await until(async () => (await cardButton().count()) === 1)
+    await cardButton().click()
+    log('billing not set up: says so, staying here', await until(async () => /Updating the card isn’t open yet\./.test(await banner().textContent())) && page.url().startsWith(BASE))
+    log('…and the button can be pressed again', await cardButton().isEnabled())
+    server.missing = false
+
+    server.portalRefuse = { error: 'This team hasn’t paid for anything yet, so there’s nothing to manage.', code: 'no_customer' }
+    await cardButton().click()
+    log('a refusal is said in its own words', await until(async () => /nothing to manage/.test(await banner().textContent())) && page.url().startsWith(BASE))
+    server.portalRefuse = null
+
+    await page.goto(BASE, { waitUntil: 'networkidle' })
+    await page.evaluate(async F => (await import(F)).mountPlanBanners('owner'), FIXTURE)
+    await openTeam(PRO)
+    await sleep(300)
+    log('paying normally: no banner, no button', (await banner().count()) === 0 && (await cardButton().count()) === 0)
+    await openTeam({ ...DECLINED, pastDueUntil: new Date(Date.now() - 3600e3).toISOString() })
+    await sleep(300)
+    log('past the deadline: neither', (await banner().count()) === 0 && (await cardButton().count()) === 0)
 
     // ── The upgrade sheet ─────────────────────────────────────────────────
     server.calls.length = 0

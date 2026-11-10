@@ -8,7 +8,8 @@ upgrade sheet, "Plan and billing" in Settings, add-on prices at sign-up, and com
 Stripe. E1e is built: `scripts/stripe-setup.mjs` and the click-by-click setup below, **not
 run against Stripe yet**. E3 is built: migration `supabase/migrations/0016_billing_notices.sql`
 with `queue_billing_notices()` and its hourly schedule, tested locally, **not applied yet**.
-E4a is built: the day 0, 3 and 6 "payment didn't go through" notices, in the same file. This page is kept up to
+E4 is built: the day 0, 3 and 6 "payment didn't go through" notices, in the same file, and
+"Update the card" on the banner for owners and admins. This page is kept up to
 date as each step lands. Nothing here is switched on: `app_settings.enforce_limits` stays
 `false` until E6.
 
@@ -89,7 +90,8 @@ Each change sends `customer.subscription.updated`, and the webhook applies it as
    (`past_due_since`). The database never moves that date later, however many times Stripe
    says it's still past due.
 3. The team stays Pro for 7 days from then. Everyone in the team sees the banner with the
-   deadline; owners and admins get a link to update the card (E4b). Owners and admins also
+   deadline; owners and admins also get "Update the card", which opens the customer portal
+   (E4b), and everyone else is told an owner or admin can. Owners and admins also
    get a "payment didn't go through" notice on day 0 (within the hour), day 3 and day 6, each
    with the deadline (E4a, migration 0016's hourly job), which E5 emails. Found late, only
    the latest is sent; a payment stops the rest; declined again later starts from day 0.
@@ -456,7 +458,9 @@ happens in one place.
    2. In Stripe: **Subscriptions** → that subscription → **Run simulation** in the banner.
    3. Move the time a month on, **Advance time**. The renewal fails: the team shows the
       past-due banner. (Its dates follow the simulated clock, so the deadline it shows can
-      look odd.)
+      look odd.) As the owner, the banner has **Update the card**: it opens the portal. As a
+      member, it says an owner or admin can. To see a payment clear it, put in `4242…` there
+      and advance a day: the banner goes. For step 4, use another throwaway team.
    4. Advance another 8 days. Retries run out, Stripe cancels the subscription, and the team
       moves to Free, its add-on packs removed.
    5. **Finish simulation** deletes that customer and subscription from the sandbox: only do
@@ -510,7 +514,8 @@ team Pro, which is how the whole loop gets tested before the limits matter.
 | E1d: the app | Deploys both functions |
 | E1e: the setup script and click-by-click steps | Runs the script (steps 3 and 10), then tests with test cards |
 | E3, E4a: migration 0016, "Pro ends" and "payment didn't go through" notices every hour | Applies 0016 in the SQL editor (setup step 8) |
-| E4b–E5: the banner's card link, emails | Goes live at E6 |
+| E4b: "Update the card" on the banner | Tests it with card `4000 0000 0000 0341` (testing, step 7) |
+| E5: the notices on the Teams page, and their emails | Goes live at E6 |
 
 ## Known limits
 
