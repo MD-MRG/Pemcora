@@ -1,9 +1,9 @@
-# SQL-level checks for 0006 to 0015
+# SQL-level checks for 0006 to 0016
 
 `run_tests.py` builds a throwaway database from the real `supabase/migrations/0001–0005`,
-makes a team the way the app used to, applies `0006` to `0015` twice (re-run
+makes a team the way the app used to, applies `0006` to `0016` twice (re-run
 safety), then drives every gate, policy and RPC as real signed-in roles with RLS on.
-516 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
+546 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
 seats and invites, the column lock on `teams`, the re-check clock, photo gating,
 storage folders, and the whole report delivery → claim → auto-file loop. Then
 the build plan's Phase A rules: a second device joining an open visit, visit
@@ -57,7 +57,16 @@ hold a paid add-on and its comped pack stays comped, and when that subscription 
 goes even though Stripe still lists it; a landlord gets Pro and no packs; a team somehow without a
 plan row gets one; an event
 for no team or an unknown one is kept and a resend is a duplicate; a call missing its event id or
-time is refused; and 0015 re-runs keeping the events already applied.
+time is refused; and 0015 re-runs keeping the events already applied. Then step E3a:
+`queue_billing_notices()`, which nobody signed in or out, nor the service-role key, can run (with Supabase's default grants put back before the re-run). A
+Pro team whose end is 10 days away gets nothing; within 7 days one `week` notice with the end
+date, which its owner sees, and nothing more on running again; in the last 24 hours the `day`
+notice, once; cancelling again for another date gets its own; with hours left only the `day`
+one, with 3 days left the `week` one at once; a comped team, a Free one, one past its 7 days of
+a declined card and one whose end has passed get none, one inside its 7 days does; a landlord
+account is told too; notices without a key are as before; members can neither change a key nor
+add a notice; two runs at once on two connections add the notice once; and 0016 re-runs
+keeping the notices.
 
 `00_supabase_stub.sql` stands in for the parts of Supabase plain Postgres lacks:
 the `anon` / `authenticated` / `service_role` roles, `auth.users`, `auth.sessions` and

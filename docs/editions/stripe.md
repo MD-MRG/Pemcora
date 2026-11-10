@@ -1,12 +1,14 @@
 # Stripe in Pemcora: how billing works
 
-**Status (9 November 2026).** E1a is built: migration `supabase/migrations/0015_billing.sql`
+**Status (10 November 2026).** E1a is built: migration `supabase/migrations/0015_billing.sql`
 with `apply_billing()`, tested locally, **not applied yet**. E1b is built:
 `supabase/functions/stripe-webhook`, tested in Node, **not deployed yet**. E1c is built:
 `supabase/functions/billing`, tested in Node, **not deployed yet**. E1d is built: the app's
 upgrade sheet, "Plan and billing" in Settings, add-on prices at sign-up, and coming back from
 Stripe. E1e is built: `scripts/stripe-setup.mjs` and the click-by-click setup below, **not
-run against Stripe yet**. This page is kept up to date as each step lands. Nothing here is switched on: `app_settings.enforce_limits` stays
+run against Stripe yet**. E3a is built: migration `supabase/migrations/0016_billing_notices.sql`
+with `queue_billing_notices()`, tested locally, **not applied yet**. This page is kept up to
+date as each step lands. Nothing here is switched on: `app_settings.enforce_limits` stays
 `false` until E6.
 
 ---
@@ -102,13 +104,18 @@ Each change sends `customer.subscription.updated`, and the webhook applies it as
 1. In the portal, the owner cancels. Stripe keeps the subscription until the end of the paid
    month and sends `customer.subscription.updated` with the date it will end (`cancel_at`).
 2. The team stays Pro until then. The app shows "Pro ends on [date]" with the open visits
-   (built in B4); admins get emails 7 days and 1 day before (E3). If they change their mind
-   before then, the date is cleared.
-3. On the day, Stripe ends it and sends `customer.subscription.deleted`.
-4. `apply_billing()` puts the team on Free and removes its add-on packs, with a notice
+   (built in B4). If they change their mind before then, the date is cleared.
+3. A week before the end, and again in the last day, the owners and admins get a "Pro ends"
+   notice (E3, migration 0016): `queue_billing_notices()`, run every hour, adds each one once
+   per end date. E5 shows notices on the Teams page and emails each one to the owners and
+   admins, with the visits still open at the time. A team that cancels with three days left
+   gets the week notice at once; one with hours left, only the last-day one. Comped teams,
+   and teams already past 7 days of a declined card, get none.
+4. On the day, Stripe ends it and sends `customer.subscription.deleted`.
+5. `apply_billing()` puts the team on Free and removes its add-on packs, with a notice
    (E2). It never touches members, photos, visits, sites or the starter pack. Visits still
    open stay editable (D4). Extra members stay, but nobody new can join.
-5. The database already stops treating the team as Pro at `cancel_at`, even before that last
+6. The database already stops treating the team as Pro at `cancel_at`, even before that last
    message arrives.
 
 ---
@@ -484,7 +491,8 @@ team Pro, which is how the whole loop gets tested before the limits matter.
 | E1c: `billing` | The two secrets in Supabase |
 | E1d: the app | Deploys both functions |
 | E1e: the setup script and click-by-click steps | Runs the script (steps 3 and 10), then tests with test cards |
-| E2–E5: notices, banners' links, emails | Goes live at E6 |
+| E3a: migration 0016, "Pro ends" notices | Applies 0016 in the SQL editor |
+| E3b–E5: the hourly schedule, banners' links, emails | Goes live at E6 |
 
 ## Known limits
 

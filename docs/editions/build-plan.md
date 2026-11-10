@@ -1921,6 +1921,23 @@ starter pack. Built into `apply_billing()` with E1a (0015).
 - Banner: "Pro ends on [date]. Finish these open visits before then:" with the list. Built
   in B4.
 - Admin emails 7 days and 1 day before.
+- Settled with M.D. (10 November): the reminders are notices, emailed by E5's
+  `notify-admins` like every other notice, so there's one email function. In two parts:
+  E3a the migration, E3b the hourly schedule, the docs and a check of the banner.
+- How E3a (migration 0016) came out:
+  - `queue_billing_notices()` adds a `pro_ending` notice for a team whose Pro ends within
+    7 days (stage `week`) and again within the last 24 hours (stage `day`), with the end
+    date in it. A team cancelling with three days left gets the week one at once; with
+    hours left, only the day one.
+  - Only teams that are Pro now and will stop: not comped, not past 7 days of a declined
+    card, not already ended. Landlord accounts too.
+  - Each once: `team_notices` gains a `once_key`, unique per team (other notices leave it
+    empty, as before). The key holds the stage and the end date, so running it again, or
+    two runs at once, adds nothing, and cancelling again for another date gets its own.
+  - It runs as its owner, the role the cron job runs as, so no `SECURITY DEFINER`; nobody
+    else can run it, the service-role key included. E4 adds the declined-card reminders
+    to it.
+  - The email itself, with the open visits as they are when it goes, comes with E5.
 
 #### E4. Declined card (M.D.'s note in 2.6)
 

@@ -1,14 +1,14 @@
 """
-Proves 0006 to 0015 on a throwaway local Postgres with a Supabase stub.
+Proves 0006 to 0016 on a throwaway local Postgres with a Supabase stub.
 
 Applies 0001-0005 (the real files from the repo), creates a "legacy" team the way
-the app did, then applies 0006 to 0015 twice (re-run safety) and drives every
+the app did, then applies 0006 to 0016 twice (re-run safety) and drives every
 gate, policy and RPC as real signed-in roles — RLS on, no superuser shortcuts.
 
     PGHOST=localhost PGUSER=postgres python3 docs/editions/test/run_tests.py supabase/migrations
 
 All the files live in supabase/migrations. A second folder, if given, is where
-0006 to 0015 are read from instead (a copy with a fix being tried, say).
+0006 to 0016 are read from instead (a copy with a fix being tried, say).
 
 Connection details come from the usual libpq variables (PGHOST, PGPORT, PGUSER,
 PGPASSWORD). It drops and recreates a database called pemcora_editions_test and
@@ -30,7 +30,7 @@ NEW = Path(sys.argv[2]) if len(sys.argv) > 2 else OLD
 EDITIONS = ("0006_editions.sql", "0007_compliance_and_reports.sql", "0008_signup.sql", "0009_due_opt_outs.sql",
             "0010_signed_in_devices.sql", "0011_report_sending.sql",
             "0012_report_file_access.sql", "0013_received_reports.sql",
-            "0014_certificates.sql", "0015_billing.sql")
+            "0014_certificates.sql", "0015_billing.sql", "0016_billing_notices.sql")
 STUB =Path(__file__).parent / "00_supabase_stub.sql"
 TEST_DB = "pemcora_editions_test"
 ADMIN = "dbname=postgres"
@@ -128,7 +128,7 @@ act(O, "insert into public.locations (id, client_id, team_id, address, suburb) v
     [L0, L0_CLIENT, T0])
 act(O, "insert into public.visits (team_id, location_id, kind, completed_at) values (%s, %s, 'maintenance', now())", [T0, L0])
 
-# ── 0006 to 0015, twice ────────────────────────────────────────────────────
+# ── 0006 to 0016, twice ────────────────────────────────────────────────────
 for attempt in (1, 2):
     for f in EDITIONS:
         try:
@@ -2365,6 +2365,171 @@ _, r = e1_bill(E1_T, 0, event=E1_FIRST)
 check("E1a: 0015 re-runs: the events applied are kept, so the first is still a duplicate",
       r["outcome"] == "duplicate" and E1_EVENTS() == n, str(r))
 refused("E1a: …and still nobody but the webhook's key can call it", E1_U, E1_ONE, [E1_T], sqlstate="42501")
+
+# ── E3a: "Pro ends" notices, a week and a day before (0016) ─────────────────
+# queue_billing_notices() runs hourly as the cron job's role (here, the
+# superuser). The plan rows are set straight, triggers off: what the webhook
+# would have written, timed from now.
+E3_RUN = "select public.queue_billing_notices()"
+
+
+def e3_team(name, kind="provider"):
+    owner = user(f"e3-{name.lower().replace(' ', '-')}@billing.test")
+    starter = ", 'vic_rental'" if kind == "provider" else ""
+    team = one(owner, f"select id from public.create_organisation(%s, '{kind}'{starter})", [name])
+    return owner, team
+
+
+def e3_set(team, cancel_in, status="active", plan="pro", comped=False, past_due_for=None):
+    """Pro (or not), ending cancel_in from now (a timedelta, or None for not cancelling)."""
+    su_raw("""update public.subscriptions
+                 set plan = %s, status = %s, seats = 2, comped = %s,
+                     cancel_at = now() + %s::interval,
+                     past_due_since = now() - %s::interval
+               where team_id = %s""", [plan, status, comped, cancel_in, past_due_for, team])
+
+
+def e3_run():
+    return su(E3_RUN)[0][0]["pro_ending"]
+
+
+def e3_notices(team):
+    """(stage, ends_at, once_key) for each 'pro_ending' notice, oldest first."""
+    return su("""select n.payload->>'stage', (n.payload->>'ends_at')::timestamptz, n.once_key
+                   from public.team_notices n
+                  where n.team_id = %s and n.kind = 'pro_ending'
+                  order by n.created_at, n.payload->>'stage' desc""", [team])
+
+
+def e3_ends(team):
+    return su("select cancel_at from public.subscriptions where team_id = %s", [team])[0][0]
+
+
+E3_U, E3_T = e3_team("Ending Sparks")
+refused("E3a: a signed-in owner can't run the reminders", E3_U, E3_RUN, sqlstate="42501")
+refused("E3a: …nor can anyone signed out", None, E3_RUN, sqlstate="42501")
+service_refused("E3a: …nor the service-role key", E3_RUN)
+e3_run()   # whatever earlier blocks left within a week of ending, out of the way
+
+e3_set(E3_T, timedelta(days=10))
+e3_run()
+check("E3a: Pro ending in 10 days: no notice yet", e3_notices(E3_T) == [], str(e3_notices(E3_T)))
+
+e3_set(E3_T, timedelta(days=6))
+n = e3_run()
+rows = e3_notices(E3_T)
+check("E3a: within 7 days: one 'week' notice, carrying the end date",
+      n == 1 and len(rows) == 1 and rows[0][0] == "week" and rows[0][1] == e3_ends(E3_T)
+      and rows[0][2].startswith("pro_ending:week:"), f"{n} {rows}")
+check("E3a: …which the owner sees",
+      one(E3_U, "select count(*) from public.team_notices where team_id = %s and kind = 'pro_ending'", [E3_T]) == 1)
+n = e3_run()
+check("E3a: run again: nothing more", n == 0 and len(e3_notices(E3_T)) == 1, f"{n} {e3_notices(E3_T)}")
+
+e3_set(E3_T, timedelta(hours=20))
+n = e3_run()
+rows = e3_notices(E3_T)
+check("E3a: in the last 24 hours: the 'day' notice", n == 1 and [r[0] for r in rows] == ["week", "day"], f"{n} {rows}")
+n = e3_run()
+check("E3a: …once", n == 0 and len(e3_notices(E3_T)) == 2, f"{n} {e3_notices(E3_T)}")
+
+e3_set(E3_T, None)
+e3_run()
+e3_set(E3_T, timedelta(days=5))
+n = e3_run()
+rows = e3_notices(E3_T)
+check("E3a: un-cancelled, then cancelled for another date: that date gets its own 'week' notice",
+      n == 1 and len(rows) == 3 and rows[2][0] == "week" and rows[2][1] == e3_ends(E3_T), f"{n} {rows}")
+
+_, E3_LATE = e3_team("Late Sparks")
+e3_set(E3_LATE, timedelta(hours=10))
+e3_run()
+check("E3a: cancelled with hours left: only the 'day' notice", [r[0] for r in e3_notices(E3_LATE)] == ["day"],
+      str(e3_notices(E3_LATE)))
+
+_, E3_SHORT = e3_team("Short Sparks")
+e3_set(E3_SHORT, timedelta(days=3))
+e3_run()
+check("E3a: cancelled with 3 days left: the 'week' notice at once", [r[0] for r in e3_notices(E3_SHORT)] == ["week"],
+      str(e3_notices(E3_SHORT)))
+
+_, E3_NONE = e3_team("Not Ending Sparks")
+for what, kw in [("a comped team", dict(comped=True)),
+                 ("a team on Free", dict(plan="free")),
+                 ("a team past its 7 days of a declined card", dict(status="past_due", past_due_for=timedelta(days=8)))]:
+    e3_set(E3_NONE, timedelta(days=3), **kw)
+    e3_run()
+    check(f"E3a: {what}, with an end date 3 days away: no notice", e3_notices(E3_NONE) == [], str(e3_notices(E3_NONE)))
+e3_set(E3_NONE, timedelta(hours=-1))
+e3_run()
+check("E3a: an end that has passed: no notice", e3_notices(E3_NONE) == [], str(e3_notices(E3_NONE)))
+e3_set(E3_NONE, timedelta(days=3), status="past_due", past_due_for=timedelta(days=2))
+e3_run()
+check("E3a: a team inside its 7 days of a declined card is still Pro, so it's told",
+      [r[0] for r in e3_notices(E3_NONE)] == ["week"], str(e3_notices(E3_NONE)))
+
+_, E3_LAND = e3_team("Ending Rentals", "landlord")
+e3_set(E3_LAND, timedelta(days=2))
+e3_run()
+check("E3a: a landlord account's Pro ending is told too", [r[0] for r in e3_notices(E3_LAND)] == ["week"],
+      str(e3_notices(E3_LAND)))
+
+su("insert into public.team_notices (team_id, kind) values (%s, 'e3_plain'), (%s, 'e3_plain')", [E3_T, E3_T])
+check("E3a: notices without a key are as before: any number",
+      su("select count(*) from public.team_notices where team_id = %s and kind = 'e3_plain'", [E3_T])[0][0] == 2)
+su("delete from public.team_notices where kind = 'e3_plain'")
+refused("E3a: the owner can't change a notice's key", E3_U,
+        "update public.team_notices set once_key = null where team_id = %s", [E3_T], sqlstate="42501")
+refused("E3a: …or add one", E3_U,
+        "insert into public.team_notices (team_id, kind, once_key) values (%s, 'pro_ending', 'x')", [E3_T], sqlstate="42501")
+
+# Two runs at once (the cron job overrunning into the next, say): the second
+# waits for the first's notice, then adds nothing.
+_, E3_RACE = e3_team("Race Sparks")
+e3_set(E3_RACE, timedelta(days=4))
+E3_C1 = psycopg.connect(DSN, autocommit=True)
+E3_C2 = psycopg.connect(DSN, autocommit=True)
+e3_race = {}
+
+
+def e3_second():
+    try:
+        with E3_C2.transaction():
+            e3_race["second"] = E3_C2.execute(E3_RUN).fetchone()[0]
+    except psycopg.Error as e:
+        e3_race["second"] = f"{e.sqlstate}: {str(e).splitlines()[0]}"
+
+
+with E3_C1.transaction():
+    e3_race["first"] = E3_C1.execute(E3_RUN).fetchone()[0]
+    e3_thread = threading.Thread(target=e3_second)
+    e3_thread.start()
+    e3_thread.join(1.5)
+    e3_race["waited"] = e3_thread.is_alive()
+e3_thread.join(15)
+E3_C1.close()
+E3_C2.close()
+check("E3a: two runs at once: the second waits for the first", e3_race["waited"])
+check("E3a: …and the notice goes once",
+      e3_race["first"]["pro_ending"] == 1 and isinstance(e3_race.get("second"), dict)
+      and e3_race["second"]["pro_ending"] == 0 and len(e3_notices(E3_RACE)) == 1,
+      f"{e3_race} {e3_notices(E3_RACE)}")
+
+n = su("select count(*) from public.team_notices where kind = 'pro_ending'")[0][0]
+# Supabase grants every new function to anon, authenticated and service_role by
+# name (default privileges), which this stub doesn't: grant them as it would,
+# so the re-run has to take them away itself.
+su("grant execute on function public.queue_billing_notices() to anon, authenticated, service_role")
+run_file(NEW / "0016_billing_notices.sql")   # re-run last
+check("E3a: 0016 re-runs: the notices stay, and running again adds nothing",
+      su("select count(*) from public.team_notices where kind = 'pro_ending'")[0][0] == n and e3_run() == 0)
+refused("E3a: …and with Supabase's default grants, still no signed-in user can run it", E3_U, E3_RUN, sqlstate="42501")
+refused("E3a: …nor anyone signed out", None, E3_RUN, sqlstate="42501")
+service_refused("E3a: …nor the service-role key", E3_RUN)
+check("E3a: …which isn't even allowed to start it (without its missing table privileges to stop it)",
+      su("""select not has_function_privilege('service_role', 'public.queue_billing_notices()', 'execute')
+                and not has_function_privilege('authenticated', 'public.queue_billing_notices()', 'execute')
+                and not has_function_privilege('anon', 'public.queue_billing_notices()', 'execute')""")[0][0])
 
 print(f"\n{passes} passed, {failures} failed")
 sys.exit(1 if failures else 0)
