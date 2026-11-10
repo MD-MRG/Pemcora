@@ -1961,6 +1961,21 @@ starter pack. Built into `apply_billing()` with E1a (0015).
   everyone in the team sees it. This adds the link, for owners and admins.
 - Admin emails on days 0, 3 and 6.
 - On day 7 the database treats the team as Free (A1 item 3).
+- Settled with M.D. (10 November): two parts, E4a the notices and E4b the link. Day 0 goes
+  within the hour, from the same hourly job as E3's, not from the webhook.
+- How E4a came out (in 0016, still unapplied):
+  - `queue_billing_notices()` adds a `payment_failed` notice on day 0, day 3 and day 6 from
+    the first failed payment, with when it failed and the deadline (7 days on). Only the
+    latest stage reached is sent, so a team found on day 4 gets day 3 only.
+  - Only while the team is past due and still Pro (within its 7 days, not ended), not comped,
+    and the failure isn't ahead of the clock. Landlord accounts too.
+  - Each once, by `once_key` as in E3, and also when the failure time moves: the subscription
+    event can arrive before the invoice event, and `track_past_due()` then moves the time a
+    few seconds earlier, which would be a new key. A notice of the same stage for a failure
+    within 24 hours counts as sent. So declined, paid and declined again the same day sends
+    no second day 0; the banner still shows it.
+  - Paid clears the failure time, so the rest stop. Declined again later starts from day 0.
+  - E5 emails them, as E3's.
 
 #### E5. Notices (M.D.'s note in 2.7)
 

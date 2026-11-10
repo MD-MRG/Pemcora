@@ -2589,5 +2589,109 @@ check("E3b: the cleanup keeps the last 30 days of runs",
       and su("select count(*) from cron.job_run_details")[0][0] == 1)
 su("drop schema cron cascade")
 
+# ── E4a: "payment didn't go through" on days 0, 3 and 6 (0016) ─────────────
+
+
+def e4_run():
+    return su(E3_RUN)[0][0]["payment_failed"]
+
+
+def e4_notices(team):
+    """(stage, since, until) for each 'payment_failed' notice, oldest first."""
+    return su("""select n.payload->>'stage', (n.payload->>'since')::timestamptz, (n.payload->>'until')::timestamptz
+                   from public.team_notices n
+                  where n.team_id = %s and n.kind = 'payment_failed'
+                  order by n.created_at, n.payload->>'stage'""", [team])
+
+
+def e4_since(team):
+    return su("select past_due_since from public.subscriptions where team_id = %s", [team])[0][0]
+
+
+def e4_declined(team, ago, cancel_in=None, **kw):
+    """Past due since `ago` before now (a timedelta)."""
+    e3_set(team, cancel_in, status="past_due", past_due_for=ago, **kw)
+
+
+e3_run()   # whatever earlier blocks left past due, out of the way
+E4_U, E4_T = e3_team("Declined Sparks")
+e4_declined(E4_T, timedelta(minutes=5))
+n = e4_run()
+rows = e4_notices(E4_T)
+check("E4a: a payment just declined: the day 0 notice, with when it failed and the deadline",
+      n == 1 and len(rows) == 1 and rows[0][0] == "day0" and rows[0][1] == e4_since(E4_T)
+      and rows[0][2] == e4_since(E4_T) + timedelta(days=7), f"{n} {rows}")
+check("E4a: …which the owner sees",
+      one(E4_U, "select count(*) from public.team_notices where team_id = %s and kind = 'payment_failed'", [E4_T]) == 1)
+check("E4a: run again: nothing more", e4_run() == 0 and len(e4_notices(E4_T)) == 1)
+
+e4_declined(E4_T, timedelta(minutes=5, seconds=40))
+check("E4a: the failure time moved a little earlier (the invoice event after the subscription's): no second day 0",
+      e4_run() == 0 and len(e4_notices(E4_T)) == 1, str(e4_notices(E4_T)))
+
+e4_declined(E4_T, timedelta(days=3, hours=1))
+check("E4a: day 3", e4_run() == 1 and [r[0] for r in e4_notices(E4_T)] == ["day0", "day3"], str(e4_notices(E4_T)))
+e4_declined(E4_T, timedelta(days=6, hours=1))
+check("E4a: day 6", e4_run() == 1 and [r[0] for r in e4_notices(E4_T)] == ["day0", "day3", "day6"], str(e4_notices(E4_T)))
+check("E4a: …each once", e4_run() == 0 and len(e4_notices(E4_T)) == 3)
+e4_declined(E4_T, timedelta(days=7, hours=1))
+check("E4a: past the 7 days the team is on Free: nothing more", e4_run() == 0 and len(e4_notices(E4_T)) == 3)
+
+e3_set(E4_T, None)
+e3_run()
+# Weeks pass: the first round's notices were about a failure a month ago.
+su("""update public.team_notices
+         set payload = jsonb_set(payload, '{since}', to_jsonb((payload->>'since')::timestamptz - interval '30 days'))
+       where team_id = %s and kind = 'payment_failed'""", [E4_T])
+e4_declined(E4_T, timedelta(minutes=1))
+e3_run()
+rows = e4_notices(E4_T)
+check("E4a: paid, then declined again weeks later: day 0 again, for the new failure",
+      len(rows) == 4 and rows[3][0] == "day0" and rows[3][1] == e4_since(E4_T), str(rows))
+
+_, E4_LATE = e3_team("Late Declined Sparks")
+e4_declined(E4_LATE, timedelta(days=4))
+e3_run()
+check("E4a: found on day 4: only day 3, not day 0 as well", [r[0] for r in e4_notices(E4_LATE)] == ["day3"],
+      str(e4_notices(E4_LATE)))
+
+_, E4_EARLY = e3_team("Nearly Day Three Sparks")
+e4_declined(E4_EARLY, timedelta(days=2, hours=20))
+e3_run()
+check("E4a: on day 2 (68 hours in): day 0, not day 3 yet", [r[0] for r in e4_notices(E4_EARLY)] == ["day0"],
+      str(e4_notices(E4_EARLY)))
+
+_, E4_NONE = e3_team("Not Declined Sparks")
+for what, kw in [("a team paying normally", dict(status="active")),
+                 ("a comped team", dict(status="past_due", comped=True)),
+                 ("a team on Free", dict(status="past_due", plan="free"))]:
+    e3_set(E4_NONE, None, past_due_for=timedelta(hours=1), **kw)
+    e3_run()
+    check(f"E4a: {what}: no notice", e4_notices(E4_NONE) == [], str(e4_notices(E4_NONE)))
+e4_declined(E4_NONE, timedelta(hours=1), cancel_in=timedelta(hours=-1))
+e3_run()
+check("E4a: a plan already ended: no notice", e4_notices(E4_NONE) == [], str(e4_notices(E4_NONE)))
+e4_declined(E4_NONE, timedelta(hours=-2))
+e3_run()
+check("E4a: a failure time still ahead of the clock: nothing yet", e4_notices(E4_NONE) == [], str(e4_notices(E4_NONE)))
+
+_, E4_BOTH = e3_team("Ending Declined Sparks")
+e4_declined(E4_BOTH, timedelta(hours=2), cancel_in=timedelta(days=4))
+r = su(E3_RUN)[0][0]
+check("E4a: cancelled and declined: both reminders, in one run",
+      r["payment_failed"] >= 1 and r["pro_ending"] >= 1
+      and [x[0] for x in e4_notices(E4_BOTH)] == ["day0"] and [x[0] for x in e3_notices(E4_BOTH)] == ["week"], f"{r}")
+
+_, E4_LAND = e3_team("Declined Rentals", "landlord")
+e4_declined(E4_LAND, timedelta(hours=1))
+e3_run()
+check("E4a: a landlord account is told too", [r[0] for r in e4_notices(E4_LAND)] == ["day0"], str(e4_notices(E4_LAND)))
+
+n = su("select count(*) from public.team_notices where kind in ('payment_failed', 'pro_ending')")[0][0]
+run_file(NEW / "0016_billing_notices.sql")
+check("E4a: 0016 re-runs: the notices stay, and running again adds nothing",
+      su("select count(*) from public.team_notices where kind in ('payment_failed', 'pro_ending')")[0][0] == n
+      and su(E3_RUN)[0][0] == {"pro_ending": 0, "payment_failed": 0})
+
 print(f"\n{passes} passed, {failures} failed")
 sys.exit(1 if failures else 0)

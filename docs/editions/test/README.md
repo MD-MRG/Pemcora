@@ -3,7 +3,7 @@
 `run_tests.py` builds a throwaway database from the real `supabase/migrations/0001–0005`,
 makes a team the way the app used to, applies `0006` to `0016` twice (re-run
 safety), then drives every gate, policy and RPC as real signed-in roles with RLS on.
-554 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
+573 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
 seats and invites, the column lock on `teams`, the re-check clock, photo gating,
 storage folders, and the whole report delivery → claim → auto-file loop. Then
 the build plan's Phase A rules: a second device joining an open visit, visit
@@ -70,7 +70,13 @@ keeping the notices. Then step E3b: without pg_cron 0016 still applies and its c
 is scheduled; against a stand-in `cron` schema with pg_cron's `schedule()` and `job`, it
 schedules the reminders at 7 minutes past every hour and a daily cleanup of the run history,
 both as the function's owner, its check says scheduled, and re-running leaves one of each; the
-hourly job's command adds the notice, and the cleanup keeps 30 days.
+hourly job's command adds the notice, and the cleanup keeps 30 days. Then step E4a: a payment just
+declined gets the day 0 `payment_failed` notice with the failure time and the deadline, which the
+owner sees, once; the failure time moving a little earlier sends no second one; day 3 and day 6
+each once, and day 3 not before its time; nothing past the 7 days; paid and declined again a month later starts from day 0; a
+team found on day 4 gets day 3 only; a team paying normally, a comped one, a Free one, one already
+ended and a failure ahead of the clock get none; cancelled and declined gets both kinds in one
+run; a landlord account is told too; and 0016 re-runs keeping them all.
 
 `00_supabase_stub.sql` stands in for the parts of Supabase plain Postgres lacks:
 the `anon` / `authenticated` / `service_role` roles, `auth.users`, `auth.sessions` and

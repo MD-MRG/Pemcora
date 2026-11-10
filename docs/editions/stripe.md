@@ -7,7 +7,8 @@ with `apply_billing()`, tested locally, **not applied yet**. E1b is built:
 upgrade sheet, "Plan and billing" in Settings, add-on prices at sign-up, and coming back from
 Stripe. E1e is built: `scripts/stripe-setup.mjs` and the click-by-click setup below, **not
 run against Stripe yet**. E3 is built: migration `supabase/migrations/0016_billing_notices.sql`
-with `queue_billing_notices()` and its hourly schedule, tested locally, **not applied yet**. This page is kept up to
+with `queue_billing_notices()` and its hourly schedule, tested locally, **not applied yet**.
+E4a is built: the day 0, 3 and 6 "payment didn't go through" notices, in the same file. This page is kept up to
 date as each step lands. Nothing here is switched on: `app_settings.enforce_limits` stays
 `false` until E6.
 
@@ -88,8 +89,10 @@ Each change sends `customer.subscription.updated`, and the webhook applies it as
    (`past_due_since`). The database never moves that date later, however many times Stripe
    says it's still past due.
 3. The team stays Pro for 7 days from then. Everyone in the team sees the banner with the
-   deadline; owners and admins get a link to update the card (E4) and emails on days 0, 3
-   and 6 (E4).
+   deadline; owners and admins get a link to update the card (E4b). Owners and admins also
+   get a "payment didn't go through" notice on day 0 (within the hour), day 3 and day 6, each
+   with the deadline (E4a, migration 0016's hourly job), which E5 emails. Found late, only
+   the latest is sent; a payment stops the rest; declined again later starts from day 0.
 4. Stripe retries the card. Its retries are set to finish within 7 days.
 5. If a retry or a new card succeeds: `invoice.paid`, status `active` again, the past-due
    date is cleared, and the banner goes.
@@ -360,7 +363,8 @@ One at a time, in order:
    `events_closed` true, `enforced` false.
 4. **New query** again. Paste the whole of `supabase/migrations/0016_billing_notices.sql`,
    select nothing, **Run**. It switches on Supabase Cron (the `pg_cron` extension) if it
-   isn't on, and schedules the "Pro ends" reminders every hour.
+   isn't on, and schedules the "Pro ends" and "payment didn't go through" reminders every
+   hour.
 5. The last result should show `nobody_else_can_run` true, `once_key_unique` true,
    `members_cannot_write` true, `scheduled` true, `enforced` false.
 6. **Integrations → Cron → Jobs** now lists `pemcora-billing-notices` (7 minutes past every
@@ -368,7 +372,8 @@ One at a time, in order:
    next hour, **History** beside the first shows a run that succeeded.
 
 Both are safe to run again. Neither changes anything anyone sees: no team's plan moves until
-Stripe sends an event, and no reminder is added until a Pro team has cancelled.
+Stripe sends an event, and no reminder is added until a Pro team cancels or its card is
+declined.
 
 If `scheduled` says false, Cron couldn't be switched on from SQL: **Integrations → Cron →
 Enable**, then run 0016 again.
@@ -504,8 +509,8 @@ team Pro, which is how the whole loop gets tested before the limits matter.
 | E1c: `billing` | The two secrets in Supabase |
 | E1d: the app | Deploys both functions |
 | E1e: the setup script and click-by-click steps | Runs the script (steps 3 and 10), then tests with test cards |
-| E3: migration 0016, "Pro ends" notices every hour | Applies 0016 in the SQL editor (setup step 8) |
-| E4–E5: banners' links, emails | Goes live at E6 |
+| E3, E4a: migration 0016, "Pro ends" and "payment didn't go through" notices every hour | Applies 0016 in the SQL editor (setup step 8) |
+| E4b–E5: the banner's card link, emails | Goes live at E6 |
 
 ## Known limits
 
