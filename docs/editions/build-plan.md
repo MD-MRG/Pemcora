@@ -1991,6 +1991,32 @@ starter pack. Built into `apply_billing()` with E1a (0015).
 - The Teams page shows `team_notices`.
 - A `notify-admins` Edge Function, triggered by a database webhook when a notice is added,
   emails the team's owners and admins.
+- Settled with M.D. (10 November), in place of the database webhook: Supabase Cron calls
+  `notify-admins` every 5 minutes, and it emails every notice not emailed yet. A webhook
+  fires once, so a failed email would be lost; the sweep tries again. Notices already in the
+  database when it's switched on aren't emailed. Three parts: E5a the migration, E5b the
+  function and its emails, E5c the Teams page and the setup steps.
+- How E5a (migration 0017) came out:
+  - `team_notices` gains `email_status` (`pending`, `sent`, `skipped`, `gave_up`), the tries,
+    when it was emailed and the last error. The column is first added as `skipped`, so the
+    notices already there are skipped; every notice after is `pending`. Re-running skips
+    nothing more.
+  - `claim_notice_emails()` gives `notify-admins` up to 25 pending notices, oldest first,
+    holding each for 10 minutes so two runs never take the same one (`skip locked`, so
+    neither waits). Each comes with its team, the owners' and admins' confirmed email
+    addresses (not members', not unconfirmed ones), and for `pro_ending` the open visits as
+    they are now: client, address, suburb, the check and when it started.
+  - `finish_notice_email()` records `sent`, `no_recipients` (kept as skipped) or `failed`:
+    tried again after 15 minutes a try, given up after the 5th, keeping the reason. A notice
+    already finished doesn't change. A run that dies is picked up once its 10 minutes pass.
+  - Both are `SECURITY DEFINER` and the service-role key's alone, since it holds no table
+    privilege on the live project.
+  - The cron job `pemcora-notify-admins` posts to the function every 5 minutes with pg_net,
+    sending a shared secret it reads from Supabase Vault (`notify_admins_secret`, made at
+    random by the migration, once). The function will get the same secret as
+    `NOTIFY_ADMINS_SECRET` and be deployed with `--no-verify-jwt`.
+  - Without pg_cron, pg_net or Vault (the local test database) the file applies and says
+    nothing is scheduled; the SQL suite tests the job against stand-ins.
 
 #### E6. Go live
 

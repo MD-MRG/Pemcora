@@ -1,9 +1,9 @@
-# SQL-level checks for 0006 to 0016
+# SQL-level checks for 0006 to 0017
 
 `run_tests.py` builds a throwaway database from the real `supabase/migrations/0001–0005`,
-makes a team the way the app used to, applies `0006` to `0016` twice (re-run
+makes a team the way the app used to, applies `0006` to `0017` twice (re-run
 safety), then drives every gate, policy and RPC as real signed-in roles with RLS on.
-573 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
+620 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
 seats and invites, the column lock on `teams`, the re-check clock, photo gating,
 storage folders, and the whole report delivery → claim → auto-file loop. Then
 the build plan's Phase A rules: a second device joining an open visit, visit
@@ -76,7 +76,18 @@ owner sees, once; the failure time moving a little earlier sends no second one; 
 each once, and day 3 not before its time; nothing past the 7 days; paid and declined again a month later starts from day 0; a
 team found on day 4 gets day 3 only; a team paying normally, a comped one, a Free one, one already
 ended and a failure ahead of the clock get none; cancelled and declined gets both kinds in one
-run; a landlord account is told too; and 0016 re-runs keeping them all.
+run; a landlord account is told too; and 0016 re-runs keeping them all. Then step E5a:
+nobody signed in or out can take notices to email or say how one went; the notices already there
+when 0017 is first applied are skipped, one added after is due, and a re-run skips nothing more;
+a run takes the notice with its team and the owners' and admins' confirmed addresses only, and
+for Pro ending the open visits and not the finished ones; it isn't taken twice; sent stays sent;
+an unknown notice or a wrong outcome changes nothing; failed is tried again after 15 minutes a
+try with its reason, up to 5 times, then given up; nobody to email is skipped; a run that died is
+picked up after its 10 minutes; 25 at a time, oldest first; two runs at once on two connections
+take different notices without waiting; members can't mark one emailed; without pg_cron, pg_net
+and Vault nothing is scheduled, and with stand-ins a random secret is made once in Vault and
+notify-admins is called every 5 minutes with it, the job never holding it; and 0017 re-runs
+with Supabase's default grants put back and the key's own taken away, keeping what was emailed and granting the key again.
 
 `00_supabase_stub.sql` stands in for the parts of Supabase plain Postgres lacks:
 the `anon` / `authenticated` / `service_role` roles, `auth.users`, `auth.sessions` and

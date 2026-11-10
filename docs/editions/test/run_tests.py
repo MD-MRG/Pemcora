@@ -1,14 +1,14 @@
 """
-Proves 0006 to 0016 on a throwaway local Postgres with a Supabase stub.
+Proves 0006 to 0017 on a throwaway local Postgres with a Supabase stub.
 
 Applies 0001-0005 (the real files from the repo), creates a "legacy" team the way
-the app did, then applies 0006 to 0016 twice (re-run safety) and drives every
+the app did, then applies 0006 to 0017 twice (re-run safety) and drives every
 gate, policy and RPC as real signed-in roles — RLS on, no superuser shortcuts.
 
     PGHOST=localhost PGUSER=postgres python3 docs/editions/test/run_tests.py supabase/migrations
 
 All the files live in supabase/migrations. A second folder, if given, is where
-0006 to 0016 are read from instead (a copy with a fix being tried, say).
+0006 to 0017 are read from instead (a copy with a fix being tried, say).
 
 Connection details come from the usual libpq variables (PGHOST, PGPORT, PGUSER,
 PGPASSWORD). It drops and recreates a database called pemcora_editions_test and
@@ -30,7 +30,8 @@ NEW = Path(sys.argv[2]) if len(sys.argv) > 2 else OLD
 EDITIONS = ("0006_editions.sql", "0007_compliance_and_reports.sql", "0008_signup.sql", "0009_due_opt_outs.sql",
             "0010_signed_in_devices.sql", "0011_report_sending.sql",
             "0012_report_file_access.sql", "0013_received_reports.sql",
-            "0014_certificates.sql", "0015_billing.sql", "0016_billing_notices.sql")
+            "0014_certificates.sql", "0015_billing.sql", "0016_billing_notices.sql",
+            "0017_notice_emails.sql")
 STUB =Path(__file__).parent / "00_supabase_stub.sql"
 TEST_DB = "pemcora_editions_test"
 ADMIN = "dbname=postgres"
@@ -128,7 +129,7 @@ act(O, "insert into public.locations (id, client_id, team_id, address, suburb) v
     [L0, L0_CLIENT, T0])
 act(O, "insert into public.visits (team_id, location_id, kind, completed_at) values (%s, %s, 'maintenance', now())", [T0, L0])
 
-# ── 0006 to 0016, twice ────────────────────────────────────────────────────
+# ── 0006 to 0017, twice ────────────────────────────────────────────────────
 for attempt in (1, 2):
     for f in EDITIONS:
         try:
@@ -2692,6 +2693,241 @@ run_file(NEW / "0016_billing_notices.sql")
 check("E4a: 0016 re-runs: the notices stay, and running again adds nothing",
       su("select count(*) from public.team_notices where kind in ('payment_failed', 'pro_ending')")[0][0] == n
       and su(E3_RUN)[0][0] == {"pro_ending": 0, "payment_failed": 0})
+
+# ── E5a: every notice emailed to the owners and admins (0017) ───────────────
+# notify-admins (E5b) holds the service-role key, which by now has no table
+# privilege at all (E1a took them away, as on the live project).
+E5_CLAIM = "select * from public.claim_notice_emails(%s)"
+E5_FINISH = "select public.finish_notice_email(%s, %s, %s)"
+
+
+def e5_claim(limit=25):
+    """What a run of notify-admins takes, as dicts."""
+    with db.transaction():
+        db.execute("set local role service_role")
+        cur = db.execute(E5_CLAIM, [limit])
+        cols = [d.name for d in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def e5_finish(notice, outcome, error=None):
+    return as_service(E5_FINISH, [notice, outcome, error])[0][0]
+
+
+def e5_state(notice):
+    return su("""select email_status, email_tries, email_claimed_until, emailed_at, email_error
+                   from public.team_notices where id = %s""", [notice])[0]
+
+
+def e5_notice(team, kind="packs_removed", payload=None):
+    return su("insert into public.team_notices (team_id, kind, payload) values (%s, %s, %s) returning id",
+              [team, kind, json.dumps(payload or {"packs": ["av"], "reason": "addon_cancelled"})])[0][0]
+
+
+refused("E5a: a signed-in owner can't take notices to email", E3_U, E5_CLAIM, [25], sqlstate="42501")
+refused("E5a: …nor anyone signed out", None, E5_CLAIM, [25], sqlstate="42501")
+refused("E5a: …nor say how one went", E3_U, E5_FINISH, [uuid.uuid4(), "sent", None], sqlstate="42501")
+
+# The notices already there when 0017 is first applied aren't emailed. Played
+# by taking the columns off again, adding a notice, and applying it afresh.
+for col in ("email_status", "email_tries", "email_claimed_until", "emailed_at", "email_error"):
+    su(f"alter table public.team_notices drop column {col}")
+E5_U, E5_T = e3_team("Notice Sparks")
+E5_OLD = e5_notice(E5_T)
+run_file(NEW / "0017_notice_emails.sql")
+check("E5a: a notice already there when 0017 is first applied is skipped, not emailed",
+      e5_state(E5_OLD)[0] == "skipped")
+check("E5a: …and so is every other one already there",
+      su("select count(*) from public.team_notices where email_status <> 'skipped'")[0][0] == 0)
+E5_NEW = e5_notice(E5_T)
+check("E5a: a notice added after is due an email", e5_state(E5_NEW)[0] == "pending")
+run_file(NEW / "0017_notice_emails.sql")
+check("E5a: re-running 0017 skips nothing more", e5_state(E5_NEW)[0] == "pending" and e5_state(E5_OLD)[0] == "skipped")
+su("update public.team_notices set email_status = 'skipped' where id = %s", [E5_NEW])
+
+# A team with an owner, an admin, a member and an admin who never confirmed.
+e3_set(E5_T, None)
+E5_ADMIN = user("E5-Admin@Billing.test")
+E5_MEMBER = user("e5-member@billing.test")
+E5_UNCONF = user("e5-unconfirmed@billing.test")
+su("update auth.users set email_confirmed_at = null where id = %s", [E5_UNCONF])
+for who, role in ((E5_ADMIN, "admin"), (E5_MEMBER, "member"), (E5_UNCONF, "admin")):
+    su_raw("insert into public.team_members (team_id, user_id, role) values (%s, %s, %s)", [E5_T, who, role])
+E5_OWNER_EMAIL = su("select email from auth.users where id = %s", [E5_U])[0][0]
+
+n1 = e5_notice(E5_T)
+rows = e5_claim()
+check("E5a: notify-admins takes the notice due",
+      len(rows) == 1 and rows[0]["notice_id"] == n1 and rows[0]["kind"] == "packs_removed"
+      and rows[0]["payload"]["packs"] == ["av"] and rows[0]["tries"] == 1, str(rows))
+check("E5a: …with its team",
+      rows and rows[0]["team_id"] == E5_T and rows[0]["team_name"] == "Notice Sparks" and rows[0]["account_type"] == "provider")
+check("E5a: …and the owners' and admins' confirmed addresses only (not a member's, not an unconfirmed one)",
+      rows and rows[0]["recipients"] == sorted([E5_OWNER_EMAIL.lower(), "e5-admin@billing.test"]), str(rows and rows[0]["recipients"]))
+check("E5a: …and no open visits for a notice that isn't about Pro ending", rows and rows[0]["open_visits"] == [])
+check("E5a: a second run straight after doesn't take it again", e5_claim() == [])
+check("E5a: sent: it's marked sent, with the time", e5_finish(n1, "sent") == "sent" and e5_state(n1)[0] == "sent" and e5_state(n1)[3] is not None)
+check("E5a: …and never taken again", e5_claim() == [] and e5_state(n1)[0] == "sent")
+check("E5a: saying so twice changes nothing", e5_finish(n1, "failed", "late") == "unchanged" and e5_state(n1)[0] == "sent")
+check("E5a: an unknown notice: nothing", e5_finish(uuid.uuid4(), "sent") == "unchanged")
+try:
+    e5_finish(n1, "posted")
+    check("E5a: an outcome that isn't sent, no_recipients or failed is refused", False, "it was allowed")
+except psycopg.Error as e:
+    check("E5a: an outcome that isn't sent, no_recipients or failed is refused", e.sqlstate == "22023", e.sqlstate)
+
+# Pro ending: the open visits, as they are now.
+_, E5_LOC1 = add_site(E5_U, E5_T, "Harbour Flats")
+_, E5_LOC2 = add_site(E5_U, E5_T, "Done Flats")
+start_visit(E5_U, E5_T, E5_LOC1, "vic_smoke_alarm")
+start_visit(E5_U, E5_T, E5_LOC2, "vic_smoke_alarm", completed=True)
+n2 = e5_notice(E5_T, "pro_ending", {"ends_at": "2026-12-01T00:00:00Z", "stage": "week"})
+rows = e5_claim()
+ov = rows[0]["open_visits"] if rows else None
+check("E5a: Pro ending comes with the open visits, not the finished ones",
+      ov is not None and len(ov) == 1 and ov[0]["client"] == "Harbour Flats" and ov[0]["address"] == "Harbour Flats St"
+      and ov[0]["suburb"] == "Richmond" and ov[0]["workflow"] == "Smoke alarm safety check", str(ov))
+e5_finish(n2, "sent")
+
+# Failing: tried again later, then given up.
+n3 = e5_notice(E5_T)
+e5_claim()
+check("E5a: failed: due again, but not straight away, with why",
+      e5_finish(n3, "failed", "Resend said 503") == "pending" and e5_claim() == []
+      and e5_state(n3)[4] == "Resend said 503", str(e5_state(n3)))
+wait = e5_state(n3)[2] - su("select now()")[0][0]
+check("E5a: …after 15 minutes", timedelta(minutes=14) < wait <= timedelta(minutes=15), str(wait))
+for attempt in range(2, 6):
+    su("update public.team_notices set email_claimed_until = now() - interval '1 second' where id = %s", [n3])
+    rows = e5_claim()
+    took = [r for r in rows if r["notice_id"] == n3]
+    check(f"E5a: try {attempt} takes it again", len(took) == 1 and took[0]["tries"] == attempt, str(rows))
+    e5_finish(n3, "failed", f"try {attempt}")
+check("E5a: after the 5th failure it's given up, keeping the last reason",
+      e5_state(n3)[0] == "gave_up" and e5_state(n3)[4] == "try 5", str(e5_state(n3)))
+su("update public.team_notices set email_claimed_until = null where id = %s", [n3])
+check("E5a: …and never taken again", e5_claim() == [])
+
+n4 = e5_notice(E5_T)
+e5_claim()
+check("E5a: nobody to email: kept as skipped", e5_finish(n4, "no_recipients") == "skipped" and e5_claim() == [])
+
+# A run that died mid-way: once its 10 minutes are up, the next run takes them.
+n5 = e5_notice(E5_T)
+e5_claim()
+held = e5_state(n5)[2] - su("select now()")[0][0]
+check("E5a: a notice taken is held for 10 minutes", timedelta(minutes=9) < held <= timedelta(minutes=10), str(held))
+su("update public.team_notices set email_claimed_until = now() - interval '1 second' where id = %s", [n5])
+rows = e5_claim()
+check("E5a: …after which the next run takes it, as a second try",
+      len(rows) == 1 and rows[0]["notice_id"] == n5 and rows[0]["tries"] == 2, str(rows))
+e5_finish(n5, "sent")
+
+# Oldest first, 25 at a time.
+batch = [su("""insert into public.team_notices (team_id, kind, created_at)
+               values (%s, 'packs_removed', now() - make_interval(secs => %s)) returning id""", [E5_T, 100 - i])[0][0]
+         for i in range(30)]
+first = e5_claim()
+check("E5a: 25 at a time, oldest first", [r["notice_id"] for r in first] == batch[:25], f"{len(first)}")
+check("E5a: …the rest on the next run", [r["notice_id"] for r in e5_claim()] == batch[25:])
+for b in batch:
+    e5_finish(b, "sent")
+
+# Two runs at once: neither takes what the other has, and neither waits.
+pair = [e5_notice(E5_T) for _ in range(4)]
+E5_C1 = psycopg.connect(DSN, autocommit=True)
+E5_C2 = psycopg.connect(DSN, autocommit=True)
+with E5_C1.transaction():
+    E5_C1.execute("set local role service_role")
+    one_run = [r[0] for r in E5_C1.execute(E5_CLAIM, [2]).fetchall()]
+    with E5_C2.transaction():
+        E5_C2.execute("set local role service_role")
+        E5_C2.execute("set local lock_timeout = '2s'")
+        try:
+            other_run = [r[0] for r in E5_C2.execute(E5_CLAIM, [10]).fetchall()]
+        except psycopg.Error as e:
+            other_run = f"{e.sqlstate}: {str(e).splitlines()[0]}"
+E5_C1.close()
+E5_C2.close()
+check("E5a: two runs at once take different notices, without waiting",
+      isinstance(other_run, list) and sorted(one_run + other_run) == sorted(pair) and not set(one_run) & set(other_run),
+      f"{one_run} {other_run}")
+for p in pair:
+    e5_finish(p, "sent")
+
+refused("E5a: an owner reads the team's notices but can't mark one emailed", E5_U,
+        "update public.team_notices set email_status = 'sent' where team_id = %s", [E5_T], sqlstate="42501")
+check("E5a: …and a member who isn't an owner or admin sees none of them",
+      one(E5_MEMBER, "select count(*) from public.team_notices where team_id = %s", [E5_T]) == 0)
+
+# ── E5a: every 5 minutes (0017) ──
+v = verification("0017_notice_emails.sql")
+check("E5a: without pg_cron, pg_net and Vault, 0017 still applies, and says nothing is scheduled",
+      v["scheduled"] is False and v["secret_made"] is False and v["function_can_call"] and v["others_cannot_call"]
+      and v["members_cannot_write"], str(v))
+
+su("""create schema cron;
+      create table cron.job (
+        jobid    bigserial primary key,
+        jobname  text unique,
+        schedule text not null,
+        command  text not null,
+        active   boolean not null default true,
+        username text not null default current_user);
+      create function cron.schedule(job_name text, schedule text, command text) returns bigint
+      language sql as $$
+        insert into cron.job (jobname, schedule, command) values (job_name, schedule, command)
+        on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command
+        returning jobid
+      $$;
+      create schema net;
+      create table net.calls (id bigserial primary key, url text, headers jsonb, body jsonb, timeout int);
+      create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}',
+                                    headers jsonb default '{}', timeout_milliseconds int default 5000)
+      returns bigint language sql as $$
+        insert into net.calls (url, headers, body, timeout) values (url, headers, body, timeout_milliseconds) returning id
+      $$;
+      create schema vault;
+      create table vault.secrets (id uuid primary key default gen_random_uuid(), name text unique, secret text,
+                                  description text);
+      create view vault.decrypted_secrets as select id, name, secret as decrypted_secret, description from vault.secrets;
+      create function vault.create_secret(new_secret text, new_name text default null, new_description text default '')
+      returns uuid language sql as $$
+        insert into vault.secrets (name, secret, description) values (new_name, new_secret, new_description) returning id
+      $$;""")
+run_file(NEW / "0017_notice_emails.sql")
+E5_SECRET = lambda: su("select decrypted_secret from vault.decrypted_secrets where name = 'notify_admins_secret'")
+secret = E5_SECRET()
+job = su("select schedule, command, username from cron.job where jobname = 'pemcora-notify-admins'")
+check("E5a: with them, a random secret is made in Vault", len(secret) == 1 and len(secret[0][0]) == 64, str(len(secret)))
+check("E5a: …and notify-admins is called every 5 minutes",
+      len(job) == 1 and job[0][0] == "*/5 * * * *"
+      and "https://ygqcmlzanegqjmpbkbwc.supabase.co/functions/v1/notify-admins" in job[0][1], str(job))
+check("E5a: …the job reading the secret from Vault, never holding it", secret and secret[0][0] not in job[0][1])
+check("E5a: …and the file's check says so", verification("0017_notice_emails.sql")["scheduled"] is True
+      and verification("0017_notice_emails.sql")["secret_made"] is True)
+run_file(NEW / "0017_notice_emails.sql")
+check("E5a: re-running keeps the same secret and one job",
+      E5_SECRET() == secret and su("select count(*) from cron.job where jobname = 'pemcora-notify-admins'")[0][0] == 1)
+su(job[0][1])
+call = su("select url, headers, timeout from net.calls order by id desc limit 1")
+check("E5a: the job's call goes to notify-admins with the secret",
+      call and call[0][0].endswith("/functions/v1/notify-admins") and call[0][1].get("x-notify-secret") == secret[0][0]
+      and call[0][2] == 30000, str(call and call[0][0]))
+su("drop schema cron cascade; drop schema net cascade; drop schema vault cascade")
+
+# Supabase's default grants, put back, so the re-run has to take them away itself.
+su("grant execute on function public.claim_notice_emails(int), public.finish_notice_email(uuid, text, text) to anon, authenticated")
+# …and the function's key without its own, so the file has to grant it, not lean on a default.
+su("revoke execute on function public.claim_notice_emails(int), public.finish_notice_email(uuid, text, text) from service_role")
+n = su("select count(*) from public.team_notices where email_status = 'sent'")[0][0]
+run_file(NEW / "0017_notice_emails.sql")
+check("E5a: 0017 re-runs: what was emailed stays emailed", su("select count(*) from public.team_notices where email_status = 'sent'")[0][0] == n)
+check("E5a: …and the function's key may call both again",
+      su("""select has_function_privilege('service_role', 'public.claim_notice_emails(int)', 'execute')
+                and has_function_privilege('service_role', 'public.finish_notice_email(uuid, text, text)', 'execute')""")[0][0])
+refused("E5a: …and still only the function's key can take notices", E3_U, E5_CLAIM, [25], sqlstate="42501")
+refused("E5a: …or say how one went, signed out", None, E5_FINISH, [uuid.uuid4(), "sent", None], sqlstate="42501")
 
 print(f"\n{passes} passed, {failures} failed")
 sys.exit(1 if failures else 0)
