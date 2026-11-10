@@ -11,7 +11,8 @@ with `queue_billing_notices()` and its hourly schedule, tested locally, **not ap
 E4 is built: the day 0, 3 and 6 "payment didn't go through" notices, in the same file, and
 "Update the card" on the banner for owners and admins. E5a is built: migration
 `supabase/migrations/0017_notice_emails.sql`, which every 5 minutes hands the notices to the
-`notify-admins` function (E5b) to email, **not applied yet**. This page is kept up to
+`notify-admins` function to email, **not applied yet**. E5b is built: `notify-admins`, tested
+in Node, **not deployed yet**. This page is kept up to
 date as each step lands. Nothing here is switched on: `app_settings.enforce_limits` stays
 `false` until E6.
 

@@ -2017,6 +2017,24 @@ starter pack. Built into `apply_billing()` with E1a (0015).
     `NOTIFY_ADMINS_SECRET` and be deployed with `--no-verify-jwt`.
   - Without pg_cron, pg_net or Vault (the local test database) the file applies and says
     nothing is scheduled; the SQL suite tests the job against stand-ins.
+- How E5b (`notify-admins`) came out:
+  - `supabase/functions/notify-admins`: `message.js` says what each kind of notice means
+    (Pro ending with the open visits, a declined card with its deadline and a last reminder on
+    day 6, add-ons removed and why, an invitation cancelled for want of seats naming the person,
+    a client turning off reminders, and a plain "there's a notice" for any kind added later),
+    each with a link into the app and why the email came. Dates are Sydney's. Anything typed is
+    one line and escaped. The helpers are deliver-report's; the pack names are copied (the
+    function can't read `src/`) and the tests hold them to the registry.
+  - `index.ts` turns away any call without the cron job's secret (compared in constant time)
+    before reading anything. With no `RESEND_API_KEY` it takes nothing, so notices wait rather
+    than use up their tries. Each run takes 25 with the service-role key, sends one email per
+    notice to its owners and admins (at most 50) through Resend with `notice-<id>` as the
+    idempotency key, so a notice taken again after a run died isn't sent twice, and records
+    how each went.
+  - Secrets: `NOTIFY_ADMINS_SECRET` (Vault's `notify_admins_secret`), and the ones
+    send-invite already has: `RESEND_API_KEY`, `INVITE_FROM`, `INVITE_APP_URL`. Deployed with
+    `--no-verify-jwt`. Not deployed yet; E5c writes the setup steps.
+  - `tests/notify-admins.mjs`, 45 checks; 19 breaks caught.
 
 #### E6. Go live
 

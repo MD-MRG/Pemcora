@@ -430,6 +430,24 @@ the key out of errors and files (34 checks).
 node tests/stripe-setup.mjs
 ```
 
+`notify-admins.mjs` is step E5b, in Node with no dev server, like `stripe-webhook.mjs`: it loads the
+function itself, with stand-ins for the Supabase client, Resend and `Deno`. The emails: Pro ending
+with its date in Sydney and the open visits to finish, a declined card with its deadline and day 6
+as the last reminder, add-ons removed and why, an invitation cancelled for want of seats naming the
+person, a client turning off reminders, and any other kind still saying there's a notice; each with
+a link into the app and why it came; the pack names held to the registry; anything typed escaped
+in the HTML and kept to one line. The function: no secret, another or part of it, or anything but
+a POST is turned away with nothing read; its own secret, the email key or the app's address not
+set says so (no email key leaves the notices waiting); a run takes 25 with the service-role key,
+emails each notice once to its owners and admins (at most 50) with the notice's id as Resend's
+idempotency key, skips one with nobody to email, and records sent, no_recipients or failed with
+Resend's reason, or why it couldn't reach it; the notices not readable is a 500; and recording one
+failing doesn't stop the rest (45 checks).
+
+```
+node tests/notify-admins.mjs
+```
+
 `devices-e2e.mjs` is the live run for C5, like `offline-e2e.mjs`: not in `npm test`, and
 only run by M.D., with a test account, once 0010 is applied. It signs in four times, lists
 the logins, ends one from another and the rest at once, checks the ended ones can't renew
