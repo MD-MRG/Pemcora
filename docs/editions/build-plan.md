@@ -1938,6 +1938,22 @@ starter pack. Built into `apply_billing()` with E1a (0015).
     else can run it, the service-role key included. E4 adds the declined-card reminders
     to it.
   - The email itself, with the open visits as they are when it goes, comes with E5.
+- How E3b (the schedule) came out:
+  - 0016 (still unapplied, so changed rather than a new file) switches on Supabase Cron
+    (`pg_cron`) if it isn't, as Supabase's guide does, and schedules
+    `pemcora-billing-notices` at 7 minutes past every hour. `cron.schedule()` replaces a job
+    of the same name, so re-running leaves one.
+  - A second job, `pemcora-cron-history-cleanup`, keeps 30 days of pg_cron's run history,
+    which it otherwise never clears. Phase F's daily reminders will share it.
+  - The jobs run as the role that applied the file, which owns the function, so they may
+    run it when nobody else may.
+  - On a Postgres without pg_cron (the local test database) the file still applies and says
+    nothing is scheduled; its check's `scheduled` column says so too. The SQL suite tests the
+    scheduling against a stand-in `cron` schema with pg_cron's `schedule()` and `job`.
+  - The banner needed nothing new: B4's browser tests already cover "Pro ends on [date]",
+    the open visits listed, each going to its visit, and a finished one leaving the list
+    (re-run for E3b, all passing).
+  - `stripe.md` setup step 8 now applies 0016 after 0015, with where to see the jobs.
 
 #### E4. Declined card (M.D.'s note in 2.6)
 

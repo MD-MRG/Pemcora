@@ -6,8 +6,8 @@ with `apply_billing()`, tested locally, **not applied yet**. E1b is built:
 `supabase/functions/billing`, tested in Node, **not deployed yet**. E1d is built: the app's
 upgrade sheet, "Plan and billing" in Settings, add-on prices at sign-up, and coming back from
 Stripe. E1e is built: `scripts/stripe-setup.mjs` and the click-by-click setup below, **not
-run against Stripe yet**. E3a is built: migration `supabase/migrations/0016_billing_notices.sql`
-with `queue_billing_notices()`, tested locally, **not applied yet**. This page is kept up to
+run against Stripe yet**. E3 is built: migration `supabase/migrations/0016_billing_notices.sql`
+with `queue_billing_notices()` and its hourly schedule, tested locally, **not applied yet**. This page is kept up to
 date as each step lands. Nothing here is switched on: `app_settings.enforce_limits` stays
 `false` until E6.
 
@@ -106,7 +106,7 @@ Each change sends `customer.subscription.updated`, and the webhook applies it as
 2. The team stays Pro until then. The app shows "Pro ends on [date]" with the open visits
    (built in B4). If they change their mind before then, the date is cleared.
 3. A week before the end, and again in the last day, the owners and admins get a "Pro ends"
-   notice (E3, migration 0016): `queue_billing_notices()`, run every hour, adds each one once
+   notice (E3, migration 0016): `queue_billing_notices()`, run every hour by Supabase Cron, adds each one once
    per end date. E5 shows notices on the Teams page and emails each one to the owners and
    admins, with the visits still open at the time. A team that cancels with three days left
    gets the week notice at once; one with hours left, only the last-day one. Comped teams,
@@ -350,15 +350,28 @@ mistake.
 These secrets live only in Supabase. Never in `.env`, the app, the build, GitHub or the deploy
 workflow.
 
-### 8. Apply migration 0015
+### 8. Apply migrations 0015 and 0016
+
+One at a time, in order:
 
 1. Supabase dashboard → **SQL Editor** → **New query**.
 2. Paste the whole of `supabase/migrations/0015_billing.sql`, select nothing, **Run**.
 3. The last result should show `webhook_can_call` true, `others_cannot_call` true,
    `events_closed` true, `enforced` false.
+4. **New query** again. Paste the whole of `supabase/migrations/0016_billing_notices.sql`,
+   select nothing, **Run**. It switches on Supabase Cron (the `pg_cron` extension) if it
+   isn't on, and schedules the "Pro ends" reminders every hour.
+5. The last result should show `nobody_else_can_run` true, `once_key_unique` true,
+   `members_cannot_write` true, `scheduled` true, `enforced` false.
+6. **Integrations → Cron → Jobs** now lists `pemcora-billing-notices` (7 minutes past every
+   hour) and `pemcora-cron-history-cleanup` (daily; keeps 30 days of run history). After the
+   next hour, **History** beside the first shows a run that succeeded.
 
-It's safe to run again. It changes nothing anyone sees: no team's plan moves until Stripe
-sends an event.
+Both are safe to run again. Neither changes anything anyone sees: no team's plan moves until
+Stripe sends an event, and no reminder is added until a Pro team has cancelled.
+
+If `scheduled` says false, Cron couldn't be switched on from SQL: **Integrations → Cron →
+Enable**, then run 0016 again.
 
 ### 9. Deploy the two functions
 
@@ -491,8 +504,8 @@ team Pro, which is how the whole loop gets tested before the limits matter.
 | E1c: `billing` | The two secrets in Supabase |
 | E1d: the app | Deploys both functions |
 | E1e: the setup script and click-by-click steps | Runs the script (steps 3 and 10), then tests with test cards |
-| E3a: migration 0016, "Pro ends" notices | Applies 0016 in the SQL editor |
-| E3b–E5: the hourly schedule, banners' links, emails | Goes live at E6 |
+| E3: migration 0016, "Pro ends" notices every hour | Applies 0016 in the SQL editor (setup step 8) |
+| E4–E5: banners' links, emails | Goes live at E6 |
 
 ## Known limits
 

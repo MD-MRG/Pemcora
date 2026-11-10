@@ -16,8 +16,9 @@
 -- function emails each one, with the open visits as they are when it's sent.
 -- So this file only decides when; the email arrives with E5.
 --
--- queue_billing_notices() does it. It is run every hour by Supabase Cron (the
--- schedule is E3b), and is safe to run as often as anyone likes:
+-- queue_billing_notices() does it. Supabase Cron runs it every hour, at seven
+-- minutes past (the end of this file sets that up, E3b), and it is safe to run
+-- as often as anyone likes:
 --
 --   Once each. Every notice it adds carries a once_key, unique per team, made
 --   from the stage and the end date. Running it again, or two runs at once,
@@ -91,9 +92,47 @@ revoke all on function public.queue_billing_notices() from public, anon, authent
 
 notify pgrst, 'reload schema';
 
+-- ── Every hour (E3b) ─────────────────────────────────────────────────────────
+--
+-- Supabase Cron is the pg_cron extension. This switches it on if it isn't
+-- (the same as Integrations → Cron → Enable), as Supabase's own guide does,
+-- and schedules two jobs. cron.schedule() with a name that's already there
+-- replaces that job, so re-running this leaves one of each. The jobs run as
+-- the role that scheduled them: the SQL editor's, which owns the function.
+--
+--   pemcora-billing-notices       7 minutes past every hour.
+--   pemcora-cron-history-cleanup  pg_cron keeps a row for every run and never
+--                                 clears them; this keeps 30 days, daily.
+--
+-- They're listed under Integrations → Cron → Jobs, each with its History.
+--
+-- A Postgres without pg_cron (the local test database) skips the scheduling
+-- and says so; the function is there either way.
+do $$
+begin
+  if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
+    create extension if not exists pg_cron with schema pg_catalog;
+    grant usage on schema cron to postgres;
+    grant all privileges on all tables in schema cron to postgres;
+  end if;
+
+  if exists (select 1 from pg_namespace where nspname = 'cron') then
+    perform cron.schedule('pemcora-billing-notices', '7 * * * *',
+                          'select public.queue_billing_notices()');
+    perform cron.schedule('pemcora-cron-history-cleanup', '23 3 * * *',
+                          'delete from cron.job_run_details where end_time < now() - interval ''30 days''');
+  else
+    raise notice 'pg_cron isn''t available on this database: the billing notices aren''t scheduled.';
+  end if;
+end;
+$$;
+
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Verification — nobody_else_can_run true, once_key_unique true,
--- members_cannot_write true, enforced false (until E6).
+-- members_cannot_write true, scheduled true, enforced false (until E6).
+--
+-- scheduled reads cron.job through query_to_xml, so this still runs (and
+-- says false) on a database without pg_cron.
 -- ─────────────────────────────────────────────────────────────────────────────
 
 select
@@ -107,4 +146,13 @@ select
   not has_column_privilege('authenticated', 'public.team_notices', 'once_key', 'update')
     and not has_table_privilege('authenticated', 'public.team_notices', 'insert')
                                                                              as members_cannot_write,
+  case when to_regclass('cron.job') is null then false
+       else (xpath('/row/n/text()', query_to_xml(
+              $q$select count(*) as n from cron.job
+                  where active
+                    and jobname  = 'pemcora-billing-notices'
+                    and schedule = '7 * * * *'
+                    and command  = 'select public.queue_billing_notices()'$q$,
+              false, true, '')))[1]::text = '1'
+  end                                                                        as scheduled,
   (select enforce_limits from public.app_settings)                          as enforced;

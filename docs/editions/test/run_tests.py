@@ -2531,5 +2531,63 @@ check("E3a: …which isn't even allowed to start it (without its missing table p
                 and not has_function_privilege('authenticated', 'public.queue_billing_notices()', 'execute')
                 and not has_function_privilege('anon', 'public.queue_billing_notices()', 'execute')""")[0][0])
 
+# ── E3b: every hour, by Supabase Cron (0016) ────────────────────────────────
+# This Postgres has no pg_cron, so first the file's own fallback, then a
+# stand-in with the same cron.schedule() and cron.job as the real extension.
+
+
+def verification(name):
+    """The file's last statement, its verification query, as {column: value}."""
+    text = (NEW / name).read_text()
+    cur = db.execute(text[text.rindex("\nselect\n") + 1:])
+    return dict(zip([d.name for d in cur.description], cur.fetchone()))
+
+
+v = verification("0016_billing_notices.sql")
+check("E3b: without pg_cron, 0016 still applies, and its check says nothing is scheduled",
+      v["scheduled"] is False and v["nobody_else_can_run"] and v["once_key_unique"] and v["members_cannot_write"], str(v))
+
+su("""create schema cron;
+      create table cron.job (
+        jobid    bigserial primary key,
+        jobname  text unique,
+        schedule text not null,
+        command  text not null,
+        active   boolean not null default true,
+        username text not null default current_user);
+      create table cron.job_run_details (runid bigserial primary key, end_time timestamptz);
+      -- As pg_cron's: a name already there is replaced, not added again.
+      create function cron.schedule(job_name text, schedule text, command text) returns bigint
+      language sql as $$
+        insert into cron.job (jobname, schedule, command) values (job_name, schedule, command)
+        on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command
+        returning jobid
+      $$;""")
+E3_JOBS = lambda: su("select jobname, schedule, command, username from cron.job order by jobname")
+run_file(NEW / "0016_billing_notices.sql")
+jobs = E3_JOBS()
+check("E3b: with pg_cron, the reminders run at 7 minutes past every hour",
+      ("pemcora-billing-notices", "7 * * * *", "select public.queue_billing_notices()") in [j[:3] for j in jobs], str(jobs))
+check("E3b: …and the run history is trimmed daily", [j[0] for j in jobs] == ["pemcora-billing-notices", "pemcora-cron-history-cleanup"],
+      str(jobs))
+check("E3b: …and the file's check says so", verification("0016_billing_notices.sql")["scheduled"] is True)
+owner = su("select pg_get_userbyid(proowner) from pg_proc where proname = 'queue_billing_notices'")[0][0]
+check("E3b: the job runs as the role that owns the function, so it may run it",
+      all(j[3] == owner for j in jobs), f"{owner} {jobs}")
+run_file(NEW / "0016_billing_notices.sql")
+check("E3b: re-running 0016 leaves one of each job", E3_JOBS() == jobs, str(E3_JOBS()))
+
+# What the jobs run, run as they would be.
+_, E3_CRON = e3_team("Cron Sparks")
+e3_set(E3_CRON, timedelta(days=5))
+su(next(j[2] for j in jobs if j[0] == "pemcora-billing-notices"))
+check("E3b: the hourly job's command adds the notice", [r[0] for r in e3_notices(E3_CRON)] == ["week"], str(e3_notices(E3_CRON)))
+su("insert into cron.job_run_details (end_time) values (now() - interval '40 days'), (now() - interval '20 days')")
+su(next(j[2] for j in jobs if j[0] == "pemcora-cron-history-cleanup"))
+check("E3b: the cleanup keeps the last 30 days of runs",
+      su("select count(*) from cron.job_run_details where end_time > now() - interval '21 days'")[0][0] == 1
+      and su("select count(*) from cron.job_run_details")[0][0] == 1)
+su("drop schema cron cascade")
+
 print(f"\n{passes} passed, {failures} failed")
 sys.exit(1 if failures else 0)

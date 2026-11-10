@@ -3,7 +3,7 @@
 `run_tests.py` builds a throwaway database from the real `supabase/migrations/0001–0005`,
 makes a team the way the app used to, applies `0006` to `0016` twice (re-run
 safety), then drives every gate, policy and RPC as real signed-in roles with RLS on.
-546 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
+554 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
 seats and invites, the column lock on `teams`, the re-check clock, photo gating,
 storage folders, and the whole report delivery → claim → auto-file loop. Then
 the build plan's Phase A rules: a second device joining an open visit, visit
@@ -66,7 +66,11 @@ one, with 3 days left the `week` one at once; a comped team, a Free one, one pas
 a declined card and one whose end has passed get none, one inside its 7 days does; a landlord
 account is told too; notices without a key are as before; members can neither change a key nor
 add a notice; two runs at once on two connections add the notice once; and 0016 re-runs
-keeping the notices.
+keeping the notices. Then step E3b: without pg_cron 0016 still applies and its check says nothing
+is scheduled; against a stand-in `cron` schema with pg_cron's `schedule()` and `job`, it
+schedules the reminders at 7 minutes past every hour and a daily cleanup of the run history,
+both as the function's owner, its check says scheduled, and re-running leaves one of each; the
+hourly job's command adds the notice, and the cleanup keeps 30 days.
 
 `00_supabase_stub.sql` stands in for the parts of Supabase plain Postgres lacks:
 the `anon` / `authenticated` / `service_role` roles, `auth.users`, `auth.sessions` and
