@@ -448,6 +448,21 @@ failing doesn't stop the rest (45 checks).
 node tests/notify-admins.mjs
 ```
 
+`notices.mjs` is step E5c, in a browser with the Teams page mounted for a signed-in owner and the
+database answered by the test. Each kind of notice in one line (Pro ending with its date in
+Sydney, a declined card's deadline, add-ons removed and why, an invitation cancelled naming the
+person, a client turning off reminders, any other kind), and when it came. The Teams page lists the
+notices not dismissed, newest first, asking for just those; with the team's name when there are
+several, and a link to deal with it only on the team being worked in. Dismiss takes one off and
+records when, for that notice only; refused, it comes back in its place and says why. A link goes
+where it's dealt with; anything typed shows as text; no notices, or none to be had, shows no
+section and the page still works (21 checks). The page checks need `VITE_SUPABASE_URL` in `.env`,
+though nothing is sent there.
+
+```
+node tests/notices.mjs
+```
+
 `devices-e2e.mjs` is the live run for C5, like `offline-e2e.mjs`: not in `npm test`, and
 only run by M.D., with a test account, once 0010 is applied. It signs in four times, lists
 the logins, ends one from another and the rest at once, checks the ended ones can't renew

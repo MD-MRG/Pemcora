@@ -13,8 +13,12 @@ import {
   deleteAccount,
   getEntitlements,
   getPrices,
+  listNotices,
+  dismissNotice,
 } from '../lib/api.js'
+import { Link } from 'react-router-dom'
 import { payForAddons, seatSheet } from '../lib/entitlements.js'
+import { noticeDate, noticeText } from '../lib/notices.js'
 import { classifySaveError } from '../lib/saveErrors.js'
 import Field from '../components/Field.jsx'
 import Notice from '../components/Notice.jsx'
@@ -457,6 +461,84 @@ function MemberRow({ member, teams, isOwnerOf, isSelf, onChanged, onProblem }) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * What the database has told the owners and admins (build plan E5c): an
+ * invitation cancelled for want of seats, a client turning off reminders,
+ * add-ons removed, Pro ending, a payment that didn't go through. Each is emailed
+ * to them too (E5b). Shown until dismissed; the database only lets a person see
+ * the notices of teams they own or run.
+ */
+// A notice's link (Settings, Checks due) opens the team being worked in, so it's
+// offered on that team's notices only; another team's says which team it is.
+function TeamNotices({ teams, activeId, onProblem }) {
+  const [notices, setNotices] = useState([])
+
+  useEffect(() => {
+    let alive = true
+    listNotices()
+      .then(list => alive && setNotices(list))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  if (notices.length === 0) return null
+  const names = new Map(teams.map(t => [t.id, t.name]))
+  const several = teams.length > 1
+
+  async function dismiss(notice) {
+    setNotices(list => list.filter(n => n.id !== notice.id))
+    try {
+      await dismissNotice(notice.id)
+    } catch (e) {
+      setNotices(list => [notice, ...list.filter(n => n.id !== notice.id)].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))))
+      onProblem(e)
+    }
+  }
+
+  return (
+    <section className="border-hair rounded-xl border bg-white p-6" aria-label="Notices">
+      <h2 className="text-[19px] font-bold tracking-[-.01em]">Notices</h2>
+      <p className="text-ink-soft mt-1 max-w-[68ch] text-[14px]">
+        For the teams you own or run. Each one is emailed to their owners and admins too.
+      </p>
+      <ul className="m-0 mt-4 flex list-none flex-col gap-3 p-0">
+        {notices.map(n => {
+          const said = noticeText(n)
+          return (
+            <li key={n.id} className="border-hair flex flex-wrap items-start gap-3 rounded-lg border px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-[14px] leading-snug font-semibold">{said.title}</p>
+                <p className="text-ink-soft mt-1 text-[12.5px]">
+                  {several && `${names.get(n.teamId) ?? 'Another team'} · `}
+                  {noticeDate(n.createdAt)}
+                  {said.link && n.teamId === activeId && (
+                    <>
+                      {' · '}
+                      <Link to={said.link.to} className="text-navy font-semibold underline-offset-2 hover:underline">
+                        {said.link.label}
+                      </Link>
+                    </>
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => dismiss(n)}
+                aria-label={`Dismiss: ${said.title}`}
+                className="border-hair text-navy min-h-[36px] rounded-lg border bg-white px-3 text-[13px] font-semibold hover:bg-slate-50"
+              >
+                Dismiss
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
 export default function Teams() {
   const { session, user } = useAuth()
   const { teams, team, isAdmin, refresh, createOrganisation, setActiveTeam } = useTeam()
@@ -567,6 +649,8 @@ export default function Teams() {
           </button>
         </Notice>
       )}
+
+      <TeamNotices teams={teams} activeId={team?.id} onProblem={e => setProblem(e.message)} />
 
       <section>
         <h2 className="text-[19px] font-bold tracking-[-.01em]">Your teams</h2>

@@ -64,6 +64,7 @@ const SUITES = [
   'billing-app',
   'stripe-setup',
   'notify-admins',
+  'notices',
 ]
 
 // Fail fast and clearly. Without this, every suite times out one after another

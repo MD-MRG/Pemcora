@@ -136,7 +136,8 @@ export function brandTagline(e) {
 
 /* ── Dates ────────────────────────────────────────────────────────────────── */
 
-const dayLabel = (date, month, timeZone = SYDNEY) =>
+/** "14 November" (month 'long') or "14 Nov" ('short'), the day it is in Sydney. */
+export const dayLabel = (date, month, timeZone = SYDNEY) =>
   date.toLocaleDateString('en-AU', { day: 'numeric', month, timeZone })
 
 // The 1st of next month, in Sydney. Built in UTC and read back in UTC, because it

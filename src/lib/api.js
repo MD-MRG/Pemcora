@@ -406,6 +406,35 @@ export async function wantedAddons(teamId) {
   return data?.addons_wanted ?? []
 }
 
+// ── Team notices (E5c) ───────────────────────────────────────────────────────
+
+/**
+ * The notices not dismissed yet, newest first, for every team the person owns or
+ * runs: the database shows each team's notices to its owners and admins only.
+ */
+export async function listNotices() {
+  const { data, error } = await supabase
+    .from('team_notices')
+    .select('id, team_id, kind, payload, created_at')
+    .is('read_at', null)
+    .order('created_at', { ascending: false })
+    .limit(50)
+  if (error) throw error
+  return (data ?? []).map(n => ({
+    id: n.id,
+    teamId: n.team_id,
+    kind: n.kind,
+    payload: n.payload ?? {},
+    createdAt: n.created_at,
+  }))
+}
+
+/** Dismissed: read_at is the one thing an owner or admin may change on a notice. */
+export async function dismissNotice(id) {
+  const { error } = await supabase.from('team_notices').update({ read_at: new Date().toISOString() }).eq('id', id)
+  if (error) throw error
+}
+
 // Owner or admin. Refused with the plan's code once the old pack has been used.
 export async function chooseStarterPack(teamId, packId) {
   const { error } = await supabase.rpc('choose_starter_pack', {

@@ -12,7 +12,7 @@ E4 is built: the day 0, 3 and 6 "payment didn't go through" notices, in the same
 "Update the card" on the banner for owners and admins. E5a is built: migration
 `supabase/migrations/0017_notice_emails.sql`, which every 5 minutes hands the notices to the
 `notify-admins` function to email, **not applied yet**. E5b is built: `notify-admins`, tested
-in Node, **not deployed yet**. This page is kept up to
+in Node, **not deployed yet**. E5c is built: the Teams page lists the notices, with Dismiss. This page is kept up to
 date as each step lands. Nothing here is switched on: `app_settings.enforce_limits` stays
 `false` until E6.
 
@@ -358,7 +358,7 @@ mistake.
 These secrets live only in Supabase. Never in `.env`, the app, the build, GitHub or the deploy
 workflow.
 
-### 8. Apply migrations 0015 and 0016
+### 8. Apply migrations 0015, 0016 and 0017
 
 One at a time, in order:
 
@@ -375,15 +375,37 @@ One at a time, in order:
 6. **Integrations → Cron → Jobs** now lists `pemcora-billing-notices` (7 minutes past every
    hour) and `pemcora-cron-history-cleanup` (daily; keeps 30 days of run history). After the
    next hour, **History** beside the first shows a run that succeeded.
+7. **New query** again. Paste the whole of `supabase/migrations/0017_notice_emails.sql`,
+   select nothing, **Run**. It switches on `pg_net` (so the database can call a function),
+   makes a random secret in Vault, and has Cron call `notify-admins` every 5 minutes to email
+   new notices to owners and admins. Notices already there aren't emailed.
+8. The last result should show `function_can_call` true, `others_cannot_call` true,
+   `members_cannot_write` true, `scheduled` true, `secret_made` true, `notices_waiting` 0,
+   `enforced` false. **Integrations → Cron → Jobs** now lists `pemcora-notify-admins` too.
+   Until `notify-admins` is deployed (step 9) its runs fail; that's expected, and nothing is
+   lost: the notices wait.
 
-Both are safe to run again. Neither changes anything anyone sees: no team's plan moves until
+All three are safe to run again. Neither changes anything anyone sees: no team's plan moves until
 Stripe sends an event, and no reminder is added until a Pro team cancels or its card is
 declined.
 
 If `scheduled` says false, Cron couldn't be switched on from SQL: **Integrations → Cron →
-Enable**, then run 0016 again.
+Enable**, then run 0016 and 0017 again.
 
-### 9. Deploy the two functions
+### 9. Deploy the three functions
+
+First, give `notify-admins` the secret 0017 made, so it knows the calls are Cron's:
+
+1. **SQL Editor → New query**, and run:
+
+   ```sql
+   select decrypted_secret from vault.decrypted_secrets where name = 'notify_admins_secret';
+   ```
+
+2. Copy the long value it shows. **Edge Functions → Secrets → Add new secret**: name
+   `NOTIFY_ADMINS_SECRET`, value the one you copied. **Save**. It's there only so Cron's calls
+   are let in; keep it out of everything else, like the other keys.
+3. `RESEND_API_KEY`, `INVITE_FROM` and `INVITE_APP_URL` are already set (from send-invite).
 
 The Supabase CLI isn't installed, so through `npx`. Log in once (it opens a browser):
 
@@ -399,9 +421,25 @@ npx supabase@latest functions deploy stripe-webhook --no-verify-jwt --project-re
 npx supabase@latest functions deploy billing --project-ref ygqcmlzanegqjmpbkbwc
 ```
 
+```bash
+npx supabase@latest functions deploy notify-admins --no-verify-jwt --project-ref ygqcmlzanegqjmpbkbwc
+```
+
 `stripe-webhook` needs `--no-verify-jwt` because Stripe sends no Supabase login: Stripe's
 signature is the check. `billing` keeps the login check: only a signed-in person reaches it,
-and it then checks they're an owner or admin.
+and it then checks they're an owner or admin. `notify-admins` is called by Cron, not a person,
+so it has `--no-verify-jwt` too: the secret is its check.
+
+Within 5 minutes, **Integrations → Cron → Jobs → pemcora-notify-admins → History** shows runs
+that succeed. To see an email, add a test notice for a team you own, in the SQL editor (its id is in
+**Table Editor → teams**):
+
+```sql
+insert into public.team_notices (team_id, kind) values ('<the team id>', 'test');
+```
+
+Within 5 minutes its owners and admins get "A new notice for [team] on Pemcora", and the Teams
+page lists it with **Dismiss**. Dismiss it when you've seen it.
 
 ### 10. Check it all
 
@@ -518,7 +556,7 @@ team Pro, which is how the whole loop gets tested before the limits matter.
 | E1e: the setup script and click-by-click steps | Runs the script (steps 3 and 10), then tests with test cards |
 | E3, E4a: migration 0016, "Pro ends" and "payment didn't go through" notices every hour | Applies 0016 in the SQL editor (setup step 8) |
 | E4b: "Update the card" on the banner | Tests it with card `4000 0000 0000 0341` (testing, step 7) |
-| E5: the notices on the Teams page, and their emails | Goes live at E6 |
+| E5: notices emailed every 5 minutes (0017, `notify-admins`), and listed on the Teams page | Applies 0017, sets `NOTIFY_ADMINS_SECRET`, deploys `notify-admins` (setup steps 8 and 9) |
 
 ## Known limits
 

@@ -19,7 +19,7 @@ import TeamSetup from '../../src/screens/TeamSetup.jsx'
 const created = (window.__created = [])
 window.__answer = null
 
-function mount(role, content, { hasTeam = true } = {}) {
+function mount(role, content, { hasTeam = true, others = [] } = {}) {
   const user = { id: 'user', email: 'sam@example.com' }
   const team = {
     id: 'team',
@@ -37,7 +37,7 @@ function mount(role, content, { hasTeam = true } = {}) {
       <TeamContext.Provider
         value={{
           team: hasTeam ? team : null,
-          teams: hasTeam ? [team] : [],
+          teams: hasTeam ? [team, ...others] : [],
           role,
           isOwner: role === 'owner',
           isAdmin: role === 'owner' || role === 'admin',
@@ -58,7 +58,15 @@ function mount(role, content, { hasTeam = true } = {}) {
 export const mountSheet = (role, plan = null) =>
   mount(role, <UpgradeSheet sheet={visitSheet(plan, 'maintenance')} onClose={() => {}} />)
 
-export const mountTeams = role => mount(role, <Teams />)
+// `others`: more teams the person is in, as { id, name, role }.
+export const mountTeams = (role, others = []) =>
+  mount(
+    role,
+    <HashRouter>
+      <Teams />
+    </HashRouter>,
+    { others },
+  )
 
 export const mountStarterCard = role => mount(role, <StarterPackCard />)
 

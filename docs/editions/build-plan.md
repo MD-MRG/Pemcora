@@ -2035,6 +2035,19 @@ starter pack. Built into `apply_billing()` with E1a (0015).
     send-invite already has: `RESEND_API_KEY`, `INVITE_FROM`, `INVITE_APP_URL`. Deployed with
     `--no-verify-jwt`. Not deployed yet; E5c writes the setup steps.
   - `tests/notify-admins.mjs`, 45 checks; 19 breaks caught.
+- How E5c (the Teams page) came out:
+  - A "Notices" section at the top of the Teams page lists the notices not dismissed, newest
+    first, up to 50, for every team the person owns or runs (the database shows owners and
+    admins their teams' notices only). Each says what happened in one line
+    (`src/lib/notices.js`), when, which team when there are several, and links to where it's
+    dealt with (Plan and billing, Checks due) on the team being worked in only, since those
+    pages open that team.
+  - Dismiss sets `read_at`, the one column owners and admins may change; refused, the notice
+    comes back and the page says why. No notices, or none to be had, shows nothing.
+  - `stripe.md` setup: step 8 applies 0017 after 0016; step 9 copies Vault's secret into
+    `NOTIFY_ADMINS_SECRET` and deploys `notify-admins` with `--no-verify-jwt`, then a test
+    notice to see an email arrive.
+  - `tests/notices.mjs`, 21 checks.
 
 #### E6. Go live
 
