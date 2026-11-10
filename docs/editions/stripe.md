@@ -358,7 +358,7 @@ mistake.
 These secrets live only in Supabase. Never in `.env`, the app, the build, GitHub or the deploy
 workflow.
 
-### 8. Apply migrations 0015, 0016 and 0017
+### 8. Apply migrations 0015 to 0018
 
 One at a time, in order:
 
@@ -384,8 +384,14 @@ One at a time, in order:
    `enforced` false. **Integrations → Cron → Jobs** now lists `pemcora-notify-admins` too.
    Until `notify-admins` is deployed (step 9) its runs fail; that's expected, and nothing is
    lost: the notices wait.
+9. **New query** again. Paste the whole of `supabase/migrations/0018_retire_create_team.sql`,
+   select nothing, **Run**. It retires the old way of making a team, which the app stopped
+   using at B5: new teams no longer get AV unless they chose it.
+10. The last result should show `create_team_retired` true, `no_av_fallback` true,
+    `signup_open` true, `enforced` false. Then sign up a test account in the app: the new team
+    has the pack it picked, and nothing else.
 
-All three are safe to run again. Neither changes anything anyone sees: no team's plan moves until
+All four are safe to run again. None changes anything anyone sees: no team's plan moves until
 Stripe sends an event, and no reminder is added until a Pro team cancels or its card is
 declined.
 

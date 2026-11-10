@@ -2064,6 +2064,22 @@ starter pack. Built into `apply_billing()` with E1a (0015).
   started on the report, or by limiting reopening on Free. Ask M.D. which. Exporting stays
   unlimited: it makes a revision of a counted visit, and a PDF can be emailed by hand anyway.
 - With M.D.'s go-ahead: `update public.app_settings set enforce_limits = true;`
+- How retiring `create_team()` came out (migration 0018):
+  - `create_organisation()` makes the team itself, with exactly the rows `create_team()` made
+    (owner, preferences, settings, the three template rows), then the account type and starter
+    as before. `provision_team()` still gives every new team its Free plan row, and no pack.
+  - `create_team()` is kept as a shell that only refuses, with every grant taken away, rather
+    than dropped: 0008 revokes and grants it by name (and couldn't re-run without it), and
+    re-running 0006 would otherwise make it afresh with Supabase's default grants, signed-out
+    callers included. Re-running 0006 or 0008 brings the old behaviour back; run 0018 after.
+  - `tests/rls.mjs` and `tests/offline-e2e.mjs` (M.D.'s live runs) and the SQL suite now make
+    their teams with `create_organisation()`. Not applied yet: `stripe.md` setup step 8.
+- What the re-use test found (10 November, local database, limits on): a Free team with its
+  inspection used is refused a new visit, but can rename a site, reopen last month's visit
+  there, finish it and send it: the report goes out for the new address, dated as the old
+  visit, and nothing is counted. Reopening isn't needed: sending or exporting the finished
+  visit after a rename does the same, since a report takes the site as it is now. So limiting
+  reopening on Free wouldn't close it by itself. Waiting on M.D.'s choice of fix.
 
 ### Phase F — Reminders (M.D.'s note in 2.8)
 

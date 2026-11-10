@@ -1,9 +1,9 @@
-# SQL-level checks for 0006 to 0017
+# SQL-level checks for 0006 to 0018
 
 `run_tests.py` builds a throwaway database from the real `supabase/migrations/0001–0005`,
-makes a team the way the app used to, applies `0006` to `0017` twice (re-run
+makes a team the way the app used to, applies `0006` to `0018` twice (re-run
 safety), then drives every gate, policy and RPC as real signed-in roles with RLS on.
-620 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
+641 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
 seats and invites, the column lock on `teams`, the re-check clock, photo gating,
 storage folders, and the whole report delivery → claim → auto-file loop. Then
 the build plan's Phase A rules: a second device joining an open visit, visit
@@ -87,7 +87,15 @@ picked up after its 10 minutes; 25 at a time, oldest first; two runs at once on 
 take different notices without waiting; members can't mark one emailed; without pg_cron, pg_net
 and Vault nothing is scheduled, and with stand-ins a random secret is made once in Vault and
 notify-admins is called every 5 minutes with it, the job never holding it; and 0017 re-runs
-with Supabase's default grants put back and the key's own taken away, keeping what was emailed and granting the key again.
+with Supabase's default grants put back and the key's own taken away, keeping what was emailed and granting the key again. Last, step E6's 0018:
+after the re-runs above bring 0006's `create_team()` back, 0018 retires it again; existing teams
+keep their packs; `create_team()` is closed to a signed-in person and, run directly, only refuses;
+a new provider team gets its starter only (never AV), on Free, owned by its maker, with a long join
+code, its settings, the maker's preferences, the three template rows and the pack's own, and can
+start a visit; an AV team gets AV because it chose it; a landlord gets no pack; the sign-up
+screen's six-argument call still works; a provider without a pack, an unknown account type, a
+signed-out caller or no one signed in are refused; a team made any other way gets its Free plan
+row and no pack; and 0018 re-runs changing nothing, closing sign-up to signed-out callers again with Supabase's default grant put back.
 
 `00_supabase_stub.sql` stands in for the parts of Supabase plain Postgres lacks:
 the `anon` / `authenticated` / `service_role` roles, `auth.users`, `auth.sessions` and

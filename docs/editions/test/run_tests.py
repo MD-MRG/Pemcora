@@ -1,14 +1,14 @@
 """
-Proves 0006 to 0017 on a throwaway local Postgres with a Supabase stub.
+Proves 0006 to 0018 on a throwaway local Postgres with a Supabase stub.
 
 Applies 0001-0005 (the real files from the repo), creates a "legacy" team the way
-the app did, then applies 0006 to 0017 twice (re-run safety) and drives every
+the app did, then applies 0006 to 0018 twice (re-run safety) and drives every
 gate, policy and RPC as real signed-in roles — RLS on, no superuser shortcuts.
 
     PGHOST=localhost PGUSER=postgres python3 docs/editions/test/run_tests.py supabase/migrations
 
 All the files live in supabase/migrations. A second folder, if given, is where
-0006 to 0017 are read from instead (a copy with a fix being tried, say).
+0006 to 0018 are read from instead (a copy with a fix being tried, say).
 
 Connection details come from the usual libpq variables (PGHOST, PGPORT, PGUSER,
 PGPASSWORD). It drops and recreates a database called pemcora_editions_test and
@@ -31,7 +31,7 @@ EDITIONS = ("0006_editions.sql", "0007_compliance_and_reports.sql", "0008_signup
             "0010_signed_in_devices.sql", "0011_report_sending.sql",
             "0012_report_file_access.sql", "0013_received_reports.sql",
             "0014_certificates.sql", "0015_billing.sql", "0016_billing_notices.sql",
-            "0017_notice_emails.sql")
+            "0017_notice_emails.sql", "0018_retire_create_team.sql")
 STUB =Path(__file__).parent / "00_supabase_stub.sql"
 TEST_DB = "pemcora_editions_test"
 ADMIN = "dbname=postgres"
@@ -129,7 +129,7 @@ act(O, "insert into public.locations (id, client_id, team_id, address, suburb) v
     [L0, L0_CLIENT, T0])
 act(O, "insert into public.visits (team_id, location_id, kind, completed_at) values (%s, %s, 'maintenance', now())", [T0, L0])
 
-# ── 0006 to 0017, twice ────────────────────────────────────────────────────
+# ── 0006 to 0018, twice ────────────────────────────────────────────────────
 for attempt in (1, 2):
     for f in EDITIONS:
         try:
@@ -160,11 +160,13 @@ check("legacy team can invite freely", True)
 ent = one(O, "select public.team_entitlements(%s)", [T0])
 check("entitlements read Pro with core + av", ent["is_pro"] and ent["packs"] == ["core", "av"], json.dumps(ent))
 
-# ── B. a team made by today's Team Setup screen (create_team) ──────────────
-print("\n— New team via today's create_team()")
+# ── B. a new AV team, as the sign-up screen makes one (create_organisation) ──
+# (Until E6 this was today's create_team(), with AV from provision_team(); 0018
+# retired both.)
+print("\n— New AV team via create_organisation()")
 N = user("newbie@test")
-TN, TN_CODE = act(N, "select id, invite_code from public.create_team('Newbie AV', '')")[0]
-check("today's sign-up lands on Free with AV as starter",
+TN, TN_CODE = act(N, "select id, invite_code from public.create_organisation('Newbie AV', 'provider', 'av')")[0]
+check("a new AV team lands on Free with AV as starter",
       su("select plan from public.subscriptions where team_id = %s", [TN])[0][0] == "free"
       and su("select pack_id, source from public.team_packs where team_id = %s", [TN]) == [("av", "starter")])
 
@@ -888,8 +890,8 @@ F2T, F2_CODE = act(F2U, "select id, invite_code from public.create_organisation(
 check("F2: a new team's join code carries at least 60 bits (12 characters from a 32-letter alphabet)",
       len(F2_CODE) >= 12 and set(F2_CODE) <= set("ABCDEFGHJKLMNPQRSTUVWXYZ23456789"), F2_CODE)
 F2N = user("f2-today@review.test")
-F2_TODAY = one(F2N, "select invite_code from public.create_team('F2 Today', '')")
-check("F2: …and so does one made by today's create_team()", len(F2_TODAY) >= 12, F2_TODAY)
+F2_TODAY = one(F2N, "select invite_code from public.create_organisation('F2 Rentals', 'landlord')")
+check("F2: …and so does a landlord account's", len(F2_TODAY) >= 12, F2_TODAY)
 F2_SHORT = su("select count(*) from public.teams where length(invite_code) < 12")[0][0]
 check("F2: …and no team that existed before is left on a 6-character code", F2_SHORT == 0, f"{F2_SHORT} short codes")
 F2J = user("f2-joiner@review.test")
@@ -1681,7 +1683,7 @@ print("\n— Step B5: what a signed-out caller can reach")
 B5_PUBLIC = ["email_is_registered", "invite_preview", "reminder_opt_out", "report_preview"]
 B5_CLOSED = (
     ("all_members_overview", "select public.all_members_overview()", None),
-    ("create_team", "select public.create_team('Anon', '')", None),
+    ("create_organisation", "select public.create_organisation('Anon', 'provider', 'av')", None),
     ("is_team_admin", "select public.is_team_admin(%s)", [T0]),
     ("is_team_member", "select public.is_team_member(%s)", [T0]),
     ("is_team_owner", "select public.is_team_owner(%s)", [T0]),
@@ -2928,6 +2930,81 @@ check("E5a: …and the function's key may call both again",
                 and has_function_privilege('service_role', 'public.finish_notice_email(uuid, text, text)', 'execute')""")[0][0])
 refused("E5a: …and still only the function's key can take notices", E3_U, E5_CLAIM, [25], sqlstate="42501")
 refused("E5a: …or say how one went, signed out", None, E5_FINISH, [uuid.uuid4(), "sent", None], sqlstate="42501")
+
+# ── E6: create_team() and the AV fallback retired (0018) ────────────────────
+# The re-run blocks above put 0006's create_team() back, as re-running 0006
+# would on the live project; 0018 says to run it again after, so that's first.
+E6_LEGACY_PACKS = su("select pack_id, source from public.team_packs where team_id = %s order by 1", [T0])
+E6_TEAMS = su("select count(*) from public.teams")[0][0]
+run_file(NEW / "0018_retire_create_team.sql")
+v = verification("0018_retire_create_team.sql")
+check("E6: 0018's check: create_team retired, no AV fallback, sign-up open",
+      v["create_team_retired"] and v["no_av_fallback"] and v["signup_open"], str(v))
+check("E6: teams that exist keep their packs, and none is added or removed",
+      su("select pack_id, source from public.team_packs where team_id = %s order by 1", [T0]) == E6_LEGACY_PACKS
+      and su("select count(*) from public.teams")[0][0] == E6_TEAMS, str(E6_LEGACY_PACKS))
+refused("E6: create_team() is closed to a signed-in person", E1_U, "select public.create_team('Old way', '')", sqlstate="42501")
+try:
+    su("select public.create_team('Old way', '')")
+    check("E6: …and even run directly it only refuses", False, "it made a team")
+except psycopg.Error as e:
+    check("E6: …and even run directly it only refuses", e.sqlstate == "0A000" and "retired" in str(e), e.sqlstate)
+
+E6_U = user("e6-sparky@retire.test")
+E6_T, E6_CODE = act(E6_U, "select id, invite_code from public.create_organisation('Sparks Direct', 'provider', 'vic_rental')")[0]
+check("E6: a new provider team has its starter pack only, never AV",
+      su("select pack_id, source from public.team_packs where team_id = %s", [E6_T]) == [("vic_rental", "starter")])
+check("E6: …on Free, owned by its maker, with a long join code",
+      su("select plan from public.subscriptions where team_id = %s", [E6_T])[0][0] == "free"
+      and su("select role from public.team_members where team_id = %s and user_id = %s", [E6_T, E6_U])[0][0] == "owner"
+      and su("select account_type from public.teams where id = %s", [E6_T])[0][0] == "provider" and len(E6_CODE) >= 12)
+check("E6: …with its settings, the maker's preferences, and the rows create_team() made, plus the pack's own",
+      su("select count(*) from public.team_settings where team_id = %s", [E6_T])[0][0] == 1
+      and su("select count(*) from public.member_prefs where team_id = %s and user_id = %s", [E6_T, E6_U])[0][0] == 1
+      and {k for (k,) in su("select kind from public.team_templates where team_id = %s", [E6_T])}
+      == {"maintenance", "commissioning", "custom", "vic_electrical_safety", "vic_smoke_alarm"})
+ent = one(E6_U, "select public.team_entitlements(%s)", [E6_T])
+check("E6: …and the app sees core and the starter", ent["packs"] == ["core", "vic_rental"], json.dumps(ent))
+_, E6_LOC = add_site(E6_U, E6_T, "Retire House")
+start_visit(E6_U, E6_T, E6_LOC, "vic_smoke_alarm")
+check("E6: …and can start a visit under it", su("select count(*) from public.visits where team_id = %s", [E6_T])[0][0] == 1)
+
+E6_AV, _ = act(user("e6-av@retire.test"), "select id, invite_code from public.create_organisation('AV Direct', 'provider', 'av')")[0]
+check("E6: an AV team gets AV because it chose it", su("select pack_id from public.team_packs where team_id = %s", [E6_AV]) == [("av",)])
+E6_LL = one(user("e6-landlord@retire.test"), "select id from public.create_organisation('Retire Rentals', 'landlord')")
+check("E6: a landlord account: no packs at all, its plan row, Free",
+      su("select count(*) from public.team_packs where team_id = %s", [E6_LL])[0][0] == 0
+      and su("select plan from public.subscriptions where team_id = %s", [E6_LL])[0][0] == "free")
+E6_SIX = one(user("e6-signup@retire.test"),
+             "select id from public.create_organisation('Signup Sparks', 'provider', 'qld_electrical', '', 'QLD', array['av'])")
+check("E6: the sign-up screen's call (0008's) still works, noting its add-on",
+      su("select pack_id from public.team_packs where team_id = %s", [E6_SIX]) == [("qld_electrical",)]
+      and su("select state, addons_wanted from public.teams where id = %s", [E6_SIX])[0] == ("QLD", ["av"]))
+
+refused("E6: a provider must still choose its pack", E6_U, "select public.create_organisation('No Pack', 'provider')",
+        contains="Choose the pack")
+refused("E6: …and be a provider, landlord or agency", E6_U, "select public.create_organisation('Odd', 'shop', 'av')",
+        contains="provider, a landlord or an agency")
+refused("E6: nobody signed out can make one", None, "select public.create_organisation('Anon', 'provider', 'av')", sqlstate="42501")
+try:
+    su("select public.create_organisation('No one', 'provider', 'av')")
+    check("E6: …nor a call with no one signed in behind it", False, "it was allowed")
+except psycopg.Error as e:
+    check("E6: …nor a call with no one signed in behind it", "Not authenticated" in str(e), str(e).splitlines()[0])
+
+E6_RAW = su("insert into public.teams (name, invite_code) values ('Made by hand', 'HANDMADE1234') returning id")[0][0]
+check("E6: a team made any other way gets its Free plan row and no pack",
+      su("select plan from public.subscriptions where team_id = %s", [E6_RAW])[0][0] == "free"
+      and su("select count(*) from public.team_packs where team_id = %s", [E6_RAW])[0][0] == 0)
+
+# Supabase's default grants, put back, so the re-run has to close it itself.
+su("grant execute on function public.create_organisation(text, text, text, text) to anon")
+run_file(NEW / "0018_retire_create_team.sql")
+refused("E6: re-run with the default grants back, still nobody signed out can make a team", None,
+        "select public.create_organisation('Anon', 'provider', 'av')", sqlstate="42501")
+check("E6: 0018 re-runs, changing nothing",
+      verification("0018_retire_create_team.sql")["create_team_retired"]
+      and su("select pack_id from public.team_packs where team_id = %s", [E6_T]) == [("vic_rental",)])
 
 print(f"\n{passes} passed, {failures} failed")
 sys.exit(1 if failures else 0)

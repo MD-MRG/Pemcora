@@ -85,7 +85,7 @@ if (signedIn.error) {
 process.on('unhandledRejection', e => log(false, 'a request handler threw', e?.message))
 
 const stamp = Date.now()
-const { data: team, error: teamError } = await sb.rpc('create_team', { p_name: `Offline test ${stamp}` })
+const { data: team, error: teamError } = await sb.rpc('create_organisation', { p_name: `Offline test ${stamp}`, p_account_type: 'provider', p_pack_id: 'av' })
 if (teamError) {
   console.error(`FAIL  could not make a test team: ${teamError.message}`)
   process.exit(1)
