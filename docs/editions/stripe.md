@@ -5,8 +5,8 @@ with `apply_billing()`, tested locally, **not applied yet**. E1b is built:
 `supabase/functions/stripe-webhook`, tested in Node, **not deployed yet**. E1c is built:
 `supabase/functions/billing`, tested in Node, **not deployed yet**. E1d is built: the app's
 upgrade sheet, "Plan and billing" in Settings, add-on prices at sign-up, and coming back from
-Stripe. E1e (the full setup steps) comes next. This page is kept up to
-date as each one lands. Nothing here is switched on: `app_settings.enforce_limits` stays
+Stripe. E1e is built: `scripts/stripe-setup.mjs` and the click-by-click setup below, **not
+run against Stripe yet**. This page is kept up to date as each step lands. Nothing here is switched on: `app_settings.enforce_limits` stays
 `false` until E6.
 
 ---
@@ -230,90 +230,243 @@ say so.
 
 ## What you set up by hand (test mode first)
 
-These are the outline. E1e turns them into click-by-click steps. Everything starts in
-**test mode** (the "Test mode" switch in Stripe), where no real money moves.
+Everything starts in **test mode**, where no real money moves and only test cards work.
+Newer Stripe accounts call it a **sandbox**: the account menu at the top left → **Switch to
+sandbox** (or create one). Either is fine. Its keys start `sk_test_`, and it has its own
+products, settings and webhook, separate from live.
 
-1. **Stripe account.** Australia, currency AUD. Business name, ABN and support email in
-   Settings → Business. Stay in test mode.
-2. **Products and prices.** The five above, each a recurring monthly price in AUD, tax
-   behaviour "inclusive", with its lookup key.
-3. **Customer portal** (Settings → Billing → Customer portal):
-   - customers can update their payment method and see invoices;
-   - customers can cancel, **at the end of the billing period**;
-   - customers can change the **quantity** of Pemcora Pro only (seats), not switch products;
-   - your terms and privacy links.
-4. **Retries when a card is declined** (Settings → Billing → Revenue recovery):
-   - Smart Retries, finishing within **1 week**;
-   - when all retries fail: **cancel the subscription**;
-   - Stripe's own "payment failed" email to the customer, with a link to update the card:
-     on (recommended; E4 adds Pemcora's own emails to admins).
-5. **Webhook endpoint** (Developers → Webhooks → Add endpoint):
-   - URL: `https://ygqcmlzanegqjmpbkbwc.supabase.co/functions/v1/stripe-webhook`
-   - events: `checkout.session.completed`, `customer.subscription.created`,
-     `customer.subscription.updated`, `customer.subscription.deleted`,
-     `invoice.payment_failed`, `invoice.paid`
-   - note the API version it shows. The webhook reads both the older and the newer shape of
-     a subscription and an invoice, so any recent version works; to pin one, set it as the
-     function secret `STRIPE_API_VERSION` (for example `2025-03-31.basil`);
-   - copy its **signing secret** (starts `whsec_`).
-6. **Secret key** (Developers → API keys): the secret key (starts `sk_test_`), or a
-   restricted key with only what the functions need (E1e lists the permissions).
-7. **The two secrets in Supabase** (Dashboard → Edge Functions → Secrets):
-   - `STRIPE_SECRET_KEY` = the key from step 6;
-   - `STRIPE_WEBHOOK_SECRET` = the signing secret from step 5.
+Stripe moves its menus now and then. If a name below doesn't match, use the search box at the
+top of the dashboard with the name in bold.
 
-   Never in `.env`, the app, the build, GitHub or the deploy workflow.
-8. **Apply 0015** in the SQL editor (select nothing first). Expected: `webhook_can_call` true,
-   `others_cannot_call` true, `events_closed` true, `enforced` false.
-9. **Deploy the two functions** once E1b and E1c are built (the CLI isn't installed, so
-   through `npx`; log in once first):
+`scripts/stripe-setup.mjs` makes the products and prices for you (step 3) and, at the end,
+checks everything else it can see (step 10), so a missed switch shows up as a ✗ line instead
+of a puzzle later.
+
+### 1. The Stripe account
+
+1. Sign in at dashboard.stripe.com. When asked, the country is **Australia**; the currency
+   follows (AUD).
+2. Switch to test mode, or to a sandbox (above). Stay there for every step below.
+3. **Settings → Business → Public details:** the business name customers will see (on
+   Checkout, the portal and invoices) and a support email.
+4. **Settings → Billing → Invoice template:** add your **ABN** where it offers tax IDs (or in
+   the footer if it doesn't). Nothing about GST: Pemcora isn't registered.
+
+### 2. The test secret key
+
+1. **Developers → API keys** (in newer dashboards: **Workbench → API keys**).
+2. Under **Standard keys**, the **Secret key**: **Reveal test key**, then copy it. It starts
+   `sk_test_`.
+3. Keep it to paste in steps 3 and 7. Never put it in `.env`, the app, GitHub or a chat.
+
+### 3. Products and prices, made by the script
+
+1. In a terminal in the project folder:
 
    ```bash
-   npx supabase@latest login
+   node scripts/stripe-setup.mjs
    ```
 
-   ```bash
-   npx supabase@latest functions deploy stripe-webhook --no-verify-jwt --project-ref ygqcmlzanegqjmpbkbwc
-   ```
+2. Paste the `sk_test_` key when it asks. Nothing shows as you paste: that's on purpose.
+   Press Enter.
+3. It makes the five products and prices in the table above, each AUD, monthly, tax behaviour
+   "inclusive", under its lookup key, and prints a `+` line for each. Run it again any time:
+   it makes only what's missing and never changes a price that's there.
+4. The first run then shows ✗ lines for the portal and the webhook. That's expected: steps 4
+   and 6 fix them.
 
-   ```bash
-   npx supabase@latest functions deploy billing --project-ref ygqcmlzanegqjmpbkbwc
-   ```
+It refuses a live key (`sk_live_`) unless run with `--live`, so it can't touch live by
+mistake.
 
-   `stripe-webhook` needs `--no-verify-jwt` because Stripe sends no Supabase login: Stripe's
-   signature is the check. `billing` keeps the login check: only a signed-in person reaches
-   it, and it then checks they're an owner or admin.
+### 4. The customer portal
+
+1. **Settings → Billing → Customer portal.**
+2. **Payment methods:** on (customers can update their card).
+3. **Invoice history** (**Invoice history visible**): on.
+4. **Subscriptions:**
+   - **Update quantities:** on. Under its products, add **Pemcora Pro** only (this is how a
+     team changes its seats).
+   - **Switch plan:** off. Pro and packs are bought through the app.
+   - **Prorate subscription updates:** on, charged on the next invoice (as for packs).
+5. **Cancellations:**
+   - **Cancel subscription:** on.
+   - When to cancel: **At the end of the billing period** (not immediately).
+   - **Cancellation reason:** your choice; on is useful.
+6. **Business information:** your terms of service and privacy policy links, if offered here
+   (otherwise they come from Public details).
+7. **Save** (top right). The portal does nothing until it's saved once.
+
+### 5. Retries when a card is declined
+
+1. **Settings → Billing → Revenue recovery → Retries** (older dashboards: **Settings →
+   Billing → Subscriptions and emails**).
+2. **Smart Retries:** on, retrying for **1 week**.
+3. **If all retries for a payment fail:** **Cancel the subscription**.
+4. **Revenue recovery → Emails** (or **Customer emails**): turn on the email Stripe sends when
+   a card payment fails, with its link to update the card. E4 adds Pemcora's own emails to
+   owners and admins on top.
+5. **Save.** The script can't read these through Stripe's API, so it prints a `?` line to
+   remind you to check them by eye.
+
+### 6. The webhook endpoint
+
+1. **Developers → Webhooks** (in newer dashboards: **Workbench → Webhooks**).
+2. **Create an event destination** (older: **Add endpoint**).
+3. Events from **Your account**.
+4. Payload: **Snapshot**, not Thin. The webhook reads the event's object, which thin events
+   don't carry.
+5. API version: leave the one it offers. The webhook reads both the older and the newer shape
+   of a subscription and an invoice.
+6. Select these six events (search each by name):
+   - `checkout.session.completed`
+   - `customer.subscription.created`
+   - `customer.subscription.updated`
+   - `customer.subscription.deleted`
+   - `invoice.payment_failed`
+   - `invoice.paid`
+7. **Continue**, destination type **Webhook endpoint**, **Continue**.
+8. **Endpoint URL:**
+   `https://ygqcmlzanegqjmpbkbwc.supabase.co/functions/v1/stripe-webhook`
+   Description: "Pemcora billing". **Create destination**.
+9. On the endpoint's page, **Signing secret → Reveal** (or **Click to reveal**), and copy it.
+   It starts `whsec_`. Keep it for step 7.
+
+### 7. The two secrets in Supabase
+
+1. Supabase dashboard → the Pemcora project → **Edge Functions → Secrets**.
+2. **Add new secret:** name `STRIPE_SECRET_KEY`, value the `sk_test_` key from step 2.
+3. **Add new secret:** name `STRIPE_WEBHOOK_SECRET`, value the `whsec_` secret from step 6.
+4. **Save.** `INVITE_APP_URL` is already there (from D2): it's where Stripe sends people back.
+5. Optional: `STRIPE_API_VERSION` pins the API version both functions use (for example
+   `2025-03-31.basil`). Without it they use the account's own version, which is fine.
+
+These secrets live only in Supabase. Never in `.env`, the app, the build, GitHub or the deploy
+workflow.
+
+### 8. Apply migration 0015
+
+1. Supabase dashboard → **SQL Editor** → **New query**.
+2. Paste the whole of `supabase/migrations/0015_billing.sql`, select nothing, **Run**.
+3. The last result should show `webhook_can_call` true, `others_cannot_call` true,
+   `events_closed` true, `enforced` false.
+
+It's safe to run again. It changes nothing anyone sees: no team's plan moves until Stripe
+sends an event.
+
+### 9. Deploy the two functions
+
+The Supabase CLI isn't installed, so through `npx`. Log in once (it opens a browser):
+
+```bash
+npx supabase@latest login
+```
+
+```bash
+npx supabase@latest functions deploy stripe-webhook --no-verify-jwt --project-ref ygqcmlzanegqjmpbkbwc
+```
+
+```bash
+npx supabase@latest functions deploy billing --project-ref ygqcmlzanegqjmpbkbwc
+```
+
+`stripe-webhook` needs `--no-verify-jwt` because Stripe sends no Supabase login: Stripe's
+signature is the check. `billing` keeps the login check: only a signed-in person reaches it,
+and it then checks they're an owner or admin.
+
+### 10. Check it all
+
+```bash
+node scripts/stripe-setup.mjs --check
+```
+
+Paste the `sk_test_` key again. `--check` makes nothing. Every line should be a ✓, plus the
+`?` line for retries (step 5). A ✗ line says what's wrong and where to fix it; fix it and run
+this again. A price that's wrong is never changed by the script: archive it in Stripe
+(**Product catalogue** → the product → the price → **Archive**) and run step 3 again, which
+makes it afresh.
 
 ## Testing in test mode
 
-- **Test cards** (any future expiry date, any CVC):
-  - `4242 4242 4242 4242` pays;
-  - `4000 0000 0000 9995` is declined at Checkout;
-  - `4000 0025 0000 3155` asks for 3-D Secure;
-  - `4000 0000 0000 0341` is accepted, then declined on the next charge: for a declined
-    renewal.
-- **A declined renewal or a month passing:** Stripe's test clocks move a test customer's time
-  forward. E1e has the exact steps.
-- **Is the webhook reachable and is the signature right?** Webhooks → the endpoint → "Send
-  test event". Stripe's sample event names no team, so expect a 200 answer and an
-  `unknown_team` row in `stripe_events`. The Stripe CLI's `stripe trigger` does the same.
-- **Twice:** open a real event in Stripe and resend it. Expect `duplicate` in the webhook's
+**Where to test from.** Stripe sends people back to `INVITE_APP_URL`, the live site. Until
+Phase E is merged the live site has no billing screens, so test from this branch on your own
+computer, which uses the same Supabase:
+
+```bash
+npm run dev
+```
+
+Open the address it prints and sign in with a test account that owns a team. After paying,
+Stripe lands you on the live site: that's expected. Close that tab and go back to the local
+one, where the plan has changed (reload if it hasn't yet). Once Phase E is live, the round trip
+happens in one place.
+
+**Test cards** (any future expiry date, any CVC, any name and postcode):
+
+- `4242 4242 4242 4242` pays;
+- `4000 0000 0000 9995` is declined at Checkout;
+- `4000 0025 0000 3155` asks for 3-D Secure (Stripe shows a test page to approve or fail it);
+- `4000 0000 0000 0341` is accepted, then declined on the next charge: for a declined
+  renewal.
+
+**The tests, in order:**
+
+1. **Pro.** Settings → Plan and billing → **Upgrade to Pro**, card `4242…`. Back in the app:
+   "You're on Pro." In Stripe: **Customers** has the payer, with
+   a subscription for Pemcora Pro × the seats.
+2. **A pack on Pro.** Settings → Plan and billing → add a pack. No Checkout this time: it's
+   added to the subscription, and the app says so once the plan shows it.
+3. **Seats.** **Manage billing** → the portal → change the quantity. Back in the app, the
+   seats follow.
+4. **A declined card at Checkout.** A second test team, card `…9995`: Checkout says it's
+   declined, nothing changes in the app. Then **Cancel** on Checkout: the app says nothing was
+   charged.
+5. **Sign-up with an add-on.** Make a new team and pick an add-on: Checkout for one seat and
+   the add-on, then the team has both.
+6. **Cancel.** Manage billing → **Cancel subscription**. The app still shows Pro, with the date
+   it ends. Then in Stripe, the subscription → **Actions → Cancel subscription →
+   Immediately**, to see the end without waiting: the team moves to Free and its add-on packs
+   go, with a notice.
+7. **A declined renewal**, with a throwaway team on Pro:
+   1. Manage billing → change the card to `4000 0000 0000 0341`.
+   2. In Stripe: **Subscriptions** → that subscription → **Run simulation** in the banner.
+   3. Move the time a month on, **Advance time**. The renewal fails: the team shows the
+      past-due banner. (Its dates follow the simulated clock, so the deadline it shows can
+      look odd.)
+   4. Advance another 8 days. Retries run out, Stripe cancels the subscription, and the team
+      moves to Free, its add-on packs removed.
+   5. **Finish simulation** deletes that customer and subscription from the sandbox: only do
+      it for a throwaway team.
+
+**Checking what happened:**
+
+- **Is the webhook reachable, with the right secret?** Stripe → Webhooks → the endpoint →
+  **Event deliveries**: each one should be 200. A 400 means the signing secret in Supabase
+  isn't this endpoint's; a 500 means Stripe or the database said no (the reason is in
+  Supabase → **Edge Functions → stripe-webhook → Logs**).
+- **Twice:** open a delivered event and **Resend**. Expect 200, `duplicate` in the webhook's
   log, and nothing changing.
 - **What landed:** in the SQL editor, the team's `subscriptions` row, its `team_packs`, and
-  `stripe_events`. Each delivery's answer shows in Stripe (Webhooks → the endpoint) and in
-  Supabase (Edge Functions → `stripe-webhook` → Logs).
+  `stripe_events`.
+- **Billing's refusals** (not an owner, already held, …) show in the app in plain words, and in
+  Supabase → **Edge Functions → billing → Logs** in Stripe's own words.
 
 ## Going live (E6)
 
 1. Activate the Stripe account for live payments (bank account, identity).
-2. Make the same five products and prices in live mode, with the same lookup keys (Stripe can
-   copy products from test mode).
-3. Set the portal and retry settings in live mode too.
-4. Add the same webhook endpoint in live mode; it has its own signing secret.
-5. Replace both Supabase secrets with the live ones (`sk_live_…` or `rk_live_…`, and the live
+2. Make the products and prices in live mode with the same script and the live secret key:
+   `node scripts/stripe-setup.mjs --live` (same lookup keys, so the code needs nothing).
+3. Steps 1, 4, 5 and 6 of the setup again in live mode: business details and ABN, the portal,
+   the retries, and the webhook endpoint (it has its own signing secret).
+4. For the functions, a **restricted key** (`rk_live_`) with only what they use is safer than
+   the full secret key: Prices read, Products read, Customers write, Checkout Sessions write,
+   Customer portal write, Subscriptions write. Check the first live payment in the functions'
+   logs; a missing permission shows there by name.
+5. Replace both Supabase secrets with the live ones (the `rk_live_…` key, and the live
    `whsec_…`). From then on test mode no longer works on the live site.
-6. One real purchase with your own card, then refund it.
-7. After the separate security review (plan 0.1) and with your go-ahead:
+6. `node scripts/stripe-setup.mjs --check --live`, with the full live secret key (the script
+   reads settings the restricted key can't), until every line is a ✓.
+7. One real purchase with your own card, then refund it.
+8. After the separate security review (plan 0.1) and with your go-ahead:
    `update public.app_settings set enforce_limits = true;`
 
 ## What stays off until E6
@@ -327,10 +480,10 @@ team Pro, which is how the whole loop gets tested before the limits matter.
 | Claude builds | M.D. does |
 |---|---|
 | E1a: migration 0015 and its SQL tests (done) | Applies 0015 in the SQL editor |
-| E1b: `stripe-webhook` | Stripe account, products and prices, portal, retries, webhook endpoint |
+| E1b: `stripe-webhook` | Stripe account, portal, retries, webhook endpoint (setup steps 1, 2, 4–6) |
 | E1c: `billing` | The two secrets in Supabase |
 | E1d: the app | Deploys both functions |
-| E1e: the click-by-click setup | Tests in test mode, with test cards |
+| E1e: the setup script and click-by-click steps | Runs the script (steps 3 and 10), then tests with test cards |
 | E2–E5: notices, banners' links, emails | Goes live at E6 |
 
 ## Known limits

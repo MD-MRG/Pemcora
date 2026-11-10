@@ -1890,6 +1890,24 @@ another: a phone or tablet that was lost, or a laptop or PC that was lost, stole
     for the new team. If billing isn't set up, or says no, the team starts with its starter
     pack, the pick is kept in `addons_wanted`, and Settings offers it again.
   - No GST wording anywhere: Pemcora isn't registered.
+- How E1e (the Stripe setup) came out:
+  - `scripts/stripe-setup.mjs` makes the products and prices instead of M.D. typing them: Pro
+    and every pack but core, read from the pack registry, AUD, monthly, tax-inclusive, under
+    the lookup keys the functions use. It makes only what's missing and never changes or
+    archives a price that's there; a wrong one is reported, to fix by hand. A new pack gets its
+    price by running it again.
+  - `--check` makes nothing and checks what the dashboard settings expose through Stripe's API:
+    account in Australia and AUD, the customer portal (card, invoices, cancel at the end of the
+    period, seats on Pro only, no plan switching) and the webhook endpoint with its six events.
+    Retries can't be read through the API, so it reminds M.D. to check them by eye.
+  - It asks for the key without showing it (or reads `STRIPE_SECRET_KEY`), writes it nowhere,
+    and refuses a live key unless run with `--live`.
+  - `stripe.md` has the click-by-click steps (account and ABN, the key, the script, portal,
+    retries, webhook endpoint as a snapshot destination, the Supabase secrets, 0015, deploying
+    both functions, the check), the tests to run with test cards and a simulated month, and the
+    live steps for E6 with a restricted key. Until Phase E is merged, testing runs from this
+    branch on M.D.'s computer, since Checkout returns to the live site.
+  - Nothing run against Stripe yet: M.D. does the steps.
 
 #### E2. Downgrade (M.D.'s note in 2.6)
 

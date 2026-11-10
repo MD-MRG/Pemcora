@@ -414,6 +414,18 @@ coming back from a cancelled Checkout in the app itself (41 checks). The page ch
 node tests/billing-app.mjs
 ```
 
+`stripe-setup.mjs` is step E1e, in Node against a stand-in Stripe: nothing reaches Stripe. It holds
+`scripts/stripe-setup.mjs` to the catalogue (Pro and every pack but core, from the pack registry, at
+D1's prices, under the lookup keys the billing function and the webhook look for), to making a price
+AUD, monthly, tax-inclusive and only when missing, to reporting a wrong price without changing it, to
+`--check` making nothing, to the settings made by hand (account in Australia and AUD, the customer
+portal, the webhook endpoint and its six events), to refusing a live key unless asked, and to keeping
+the key out of errors and files (34 checks).
+
+```
+node tests/stripe-setup.mjs
+```
+
 `devices-e2e.mjs` is the live run for C5, like `offline-e2e.mjs`: not in `npm test`, and
 only run by M.D., with a test account, once 0010 is applied. It signs in four times, lists
 the logins, ends one from another and the rest at once, checks the ended ones can't renew

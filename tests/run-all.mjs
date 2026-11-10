@@ -62,6 +62,7 @@ const SUITES = [
   'stripe-webhook',
   'billing',
   'billing-app',
+  'stripe-setup',
 ]
 
 // Fail fast and clearly. Without this, every suite times out one after another
