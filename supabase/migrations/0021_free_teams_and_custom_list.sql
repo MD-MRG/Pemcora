@@ -28,6 +28,15 @@
 --   or when Pro ended by the clock) and when its owner became its owner
 --   (team_members.owner_since).
 --
+--   Counted on the person too (E6j, from the E6i re-check's R1 and R2). The
+--   monthly count is per team, so deleting a Free team and making a new one,
+--   or handing a team whose inspection was used to someone else, used to bring
+--   a fresh inspection the same month. Each inspection a team not on Pro
+--   starts is also counted on its owner, per trade per month
+--   (owner_usage, which isn't deleted with a team), and refused past the
+--   team's own allowance on either count. The team that was Free first still
+--   decides which team may use it.
+--
 -- Custom List on Pro. The core pack's Custom List needs Pro once limits are on:
 -- a new custom visit on Free is refused (PT402, hint upgrade). Custom visits
 -- already there stay readable, and an open one can still be finished (2.2).
@@ -163,6 +172,19 @@ $$;
 
 -- ── The free inspection ──────────────────────────────────────────────────────
 
+-- Inspections each person's Free teams started, per trade per month (E6j).
+-- Keyed on the owner when the visit was counted, and kept when a team is
+-- deleted or handed over. Only the functions below read or write it.
+create table if not exists public.owner_usage (
+  user_id        uuid not null references auth.users(id) on delete cascade,
+  trade          text not null,
+  period         date not null,   -- first day of the month, Sydney time
+  visits_started int  not null default 0,
+  primary key (user_id, trade, period)
+);
+alter table public.owner_usage enable row level security;
+revoke all on table public.owner_usage from public, anon, authenticated, service_role;
+
 -- 0006's: none for a second Free team in a trade.
 create or replace function public.team_visit_limit(_team_id uuid)
 returns int language sql security definer stable set search_path = public as $$
@@ -174,12 +196,15 @@ returns int language sql security definer stable set search_path = public as $$
   end;
 $$;
 
--- 0006's, saying why when it's that.
+-- 0006's, saying why when it's that, and counting on the owner too (E6j).
 create or replace function public.count_inspection(_team_id uuid)
 returns void language plpgsql security definer set search_path = public as $$
 declare
   v_limit  int;
   v_used   int;
+  v_mine   int;
+  v_owner  uuid;
+  v_trade  text;
   v_period date := date_trunc('month', public.local_day(now()))::date;
 begin
   -- Counted with the switch off too, so there is real usage to price against.
@@ -189,9 +214,28 @@ begin
     returning u.visits_started into v_used;
 
   v_limit := public.team_visit_limit(_team_id);
-  if public.limits_enforced() and v_limit is not null and v_used > v_limit then
+
+  -- Not on Pro: the owner's free inspections in this trade this month, across
+  -- every team they own or owned (R1, R2). Locked after the team's count, so
+  -- two of one person's teams starting at once queue here.
+  if v_limit is not null then
+    select m.user_id into v_owner from public.team_members m where m.team_id = _team_id and m.role = 'owner';
+    v_trade := public.team_trade(_team_id);
+    if v_owner is not null and v_trade is not null then
+      insert into public.owner_usage as o (user_id, trade, period, visits_started)
+        values (v_owner, v_trade, v_period, 1)
+        on conflict (user_id, trade, period) do update set visits_started = o.visits_started + 1
+        returning o.visits_started into v_mine;
+    end if;
+  end if;
+
+  if public.limits_enforced() and v_limit is not null and greatest(v_used, coalesce(v_mine, 0)) > v_limit then
     if v_limit = 0 and public.free_elsewhere(_team_id) then
       raise exception 'Another Free team you own does this kind of work, and it has the free inspection. Upgrade this team to Pro to start visits here.'
+        using errcode = 'PT402', hint = 'upgrade';
+    end if;
+    if v_used <= v_limit then
+      raise exception 'This month''s free inspection for this kind of work has been used in another team of this team''s owner. Upgrade this team to Pro to start visits here.'
         using errcode = 'PT402', hint = 'upgrade';
     end if;
     raise exception 'This plan includes % inspection% a month, and this month''s % been used',
@@ -413,6 +457,9 @@ $$;
 --
 -- 0020's team_entitlements() with free_elsewhere: no free inspection here
 -- because another Free team of the owner's has it (D11), for the usage line.
+-- Not on Pro, visits_used is the larger of the team's count and its owner's
+-- in its trade (E6j), so "1 of 1 used" and the Start button agree with what
+-- count_inspection() will refuse.
 create or replace function public.team_entitlements(p_team_id uuid)
 returns jsonb language sql security definer stable set search_path = public as $$
   select case when not public.is_team_member(p_team_id) then null else jsonb_build_object(
@@ -428,11 +475,20 @@ returns jsonb language sql security definer stable set search_path = public as $
     'worker',       public.is_team_worker(p_team_id),
     'visit_limit',  public.team_visit_limit(p_team_id),
     'free_elsewhere', public.free_elsewhere(p_team_id),
-    'visits_used',  coalesce((
-                      select u.visits_started from public.team_usage u
-                       where u.team_id = p_team_id
-                         and u.period = date_trunc('month', public.local_day(now()))::date
-                    ), 0),
+    'visits_used',  greatest(
+                      coalesce((
+                        select u.visits_started from public.team_usage u
+                         where u.team_id = p_team_id
+                           and u.period = date_trunc('month', public.local_day(now()))::date
+                      ), 0),
+                      case when public.team_is_pro(p_team_id) then 0 else coalesce((
+                        select o.visits_started
+                          from public.owner_usage o
+                          join public.team_members m on m.user_id = o.user_id
+                         where m.team_id = p_team_id and m.role = 'owner'
+                           and o.trade = public.team_trade(p_team_id)
+                           and o.period = date_trunc('month', public.local_day(now()))::date
+                      ), 0) end),
     'packs',        '["core"]'::jsonb || coalesce((
                       select jsonb_agg(p.pack_id order by p.pack_id)
                         from public.team_packs p where p.team_id = p_team_id
@@ -476,8 +532,8 @@ notify pgrst, 'reload schema';
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Verification — trades_set true, free_since_kept true, owner_since_kept true,
--- second_free_team_has_none true, custom_list_on_pro true, enforced false
--- (until the end of E6).
+-- second_free_team_has_none true, counted_per_person true, custom_list_on_pro
+-- true, enforced false (until the end of E6).
 -- ─────────────────────────────────────────────────────────────────────────────
 
 select
@@ -491,6 +547,9 @@ select
                                                                                  as owner_since_kept,
   pg_get_functiondef('public.team_visit_limit(uuid)'::regprocedure) like '%free_elsewhere%'
                                                                                  as second_free_team_has_none,
+  pg_get_functiondef('public.count_inspection(uuid)'::regprocedure) like '%owner_usage%'
+    and not has_table_privilege('authenticated', 'public.owner_usage', 'select')
+                                                                                 as counted_per_person,
   pg_get_functiondef('public.gate_visit_pack()'::regprocedure) like '%Custom lists come with Pro%'
                                                                                  as custom_list_on_pro,
   (select enforce_limits from public.app_settings)                              as enforced;

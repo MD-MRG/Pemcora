@@ -52,7 +52,22 @@
 -- Nothing changes until the limits are on, except that a member whose seat
 -- the owner takes away reads only. Every member there now keeps a seat.
 --
+-- Changed by E6j, from the E6i re-check, while this file is still unapplied:
+--
+--   The 'joined_as_observer' notice is once a day per person (R3). Joining,
+--   leaving and joining again with a full Pro team's code used to email every
+--   owner and admin each time.
+--
+--   A check's reminder token isn't the team's to read (R4). It's the client's
+--   credential in the reminder email's "No longer needed" link, and anyone
+--   holding it can switch that check's reminders off for good without signing
+--   in. An observer could read it, and so make the one write their seat
+--   doesn't allow. Nothing in the app reads it; the reminder email (Phase F)
+--   takes it on the server.
+--
 -- Safe to re-run. Applied by M.D. in the Supabase SQL editor, after 0019.
+-- Re-running 0007 grants the whole of compliance_items again: run this file
+-- (and 0021) again after it.
 
 -- ── Seats ────────────────────────────────────────────────────────────────────
 alter table public.team_members add column if not exists has_seat  boolean not null default true;
@@ -187,6 +202,25 @@ drop trigger if exists site_links_gate_worker on public.site_links;
 create trigger site_links_gate_worker before insert or delete on public.site_links
   for each row execute function public.gate_worker_write('recipient_team_id');
 
+-- ── A check's reminder token isn't the team's to read (E6j, R4) ──────────────
+--
+-- 0007 lets members read every column of compliance_items. The reminder token
+-- is the credential behind the email's "No longer needed" link, which works
+-- without signing in, so an observer reading it could switch a client's
+-- reminders off for good. Every other column stays readable, as before. A
+-- column added to compliance_items later needs its own select grant.
+do $$
+declare v_cols text;
+begin
+  select string_agg(quote_ident(c.column_name), ', ' order by c.ordinal_position) into v_cols
+    from information_schema.columns c
+   where c.table_schema = 'public' and c.table_name = 'compliance_items'
+     and c.column_name <> 'reminder_token';
+  revoke select on table public.compliance_items from authenticated;
+  revoke select (reminder_token) on table public.compliance_items from authenticated;
+  execute format('grant select (%s) on table public.compliance_items to authenticated', v_cols);
+end $$;
+
 -- ── Joining: a seat, or on Pro an observer ───────────────────────────────────
 --
 -- 0006's gate, counting seat-holders. Also keeps seated_at, and refuses a seat
@@ -247,9 +281,13 @@ begin
       from public.team_invites i
      where i.team_id = new.team_id and lower(i.email) = v_email
      order by i.created_at desc limit 1;
-    insert into public.team_notices (team_id, kind, payload)
+    -- Once a day per person (E6j, R3): leaving and joining again with the code
+    -- doesn't email the owners and admins again.
+    insert into public.team_notices (team_id, kind, payload, once_key)
       values (new.team_id, 'joined_as_observer', jsonb_build_object(
-        'user_id', new.user_id, 'email', coalesce(v_email, ''), 'name', coalesce(v_name, ''), 'seats', v_limit));
+        'user_id', new.user_id, 'email', coalesce(v_email, ''), 'name', coalesce(v_name, ''), 'seats', v_limit),
+        'joined_as_observer:' || new.user_id || ':' || public.local_day(now()))
+      on conflict (team_id, once_key) where once_key is not null do nothing;
     return new;
   end if;
 
@@ -737,7 +775,8 @@ $$;
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Verification — everyone_seated true, writes_need_a_seat true,
 -- files_need_a_seat true, members_cannot_seat_themselves true,
--- invites_say_seat true, scheduled true, enforced false (until the end of E6).
+-- invites_say_seat true, tokens_hidden true, scheduled true, enforced false
+-- (until the end of E6).
 --
 -- scheduled reads cron.job through query_to_xml, so this still runs (and
 -- says false) on a database without pg_cron.
@@ -761,6 +800,9 @@ select
   exists (select 1 from information_schema.columns
            where table_schema = 'public' and table_name = 'team_invites' and column_name = 'seat')
                                                                            as invites_say_seat,
+  not has_column_privilege('authenticated', 'public.compliance_items', 'reminder_token', 'select')
+    and has_column_privilege('authenticated', 'public.compliance_items', 'next_due_on', 'select')
+                                                                           as tokens_hidden,
   case when to_regclass('cron.job') is null then false
        else (xpath('/row/n/text()', query_to_xml(
               $q$select count(*) as n from cron.job

@@ -212,6 +212,10 @@ Choosing an add-on goes to checkout (add-ons come with Pro; decision D2).
 - Confirmed with M.D. (11 November, D14 and D15): the same for a Free team handed over to someone
   who already owns a Free team in that trade; landlord and agency accounts aren't counted,
   since they hold no pack and no inspections.
+- Each free inspection is counted on the team's owner as well as on the team, per trade per
+  month (E6j, after the E6i re-check). So deleting a Free team and making a new one, or handing a
+  team whose inspection was used to someone else, doesn't bring another free inspection that
+  month.
 - One person with several email addresses counts as several people (section 6).
 - A new inspecting team never silently gets AV. The new sign-up always passes a pack; only
   today's `create_team()` keeps the AV fallback, until the new sign-up replaces it.
@@ -2511,6 +2515,62 @@ run the test-mode checks again.
 - A fresh `max` session reviews only what E6c–E6h changed (0.1).
 - M.D. applies 0015–0021, deploys the functions and runs `stripe.md`'s tests in test mode.
 - With M.D.'s go-ahead: `update public.app_settings set enforce_limits = true;`
+
+##### The E6i re-check (11 November)
+
+A fresh `max` review of only what E6c–E6h changed (0.1). It was read-only, and its probes ran on
+the local test database only. The fixes hold:
+
+- Observers write nothing, through tables, the database's functions or storage.
+- Nobody gets more people working than the seats paid for, and the seat checks don't race.
+- Nothing is added without paying.
+
+It found:
+
+| # | Severity | In one line | Fixed in |
+|---|---|---|---|
+| R1 | Medium | the free inspection was counted per team: delete the Free team, make a new one, and it was back the same month | E6j |
+| R2 | Low | hand a used team to a second account, and the owner's next Free team had one | E6j |
+| R3 | Low | a full Pro team's join code, used, left and used again, emailed every owner and admin each time | E6j |
+| R4 | Low | an observer could read a check's reminder token and switch the client's reminders off for good | E6j |
+| S1 | hardening | a pack added later without a trade wouldn't be counted by D11 | open |
+| S2 | functional | an admin without a seat can't change how often checks are due | open |
+| S3 | docs | re-running 0005, 0006 or 0008 alone undoes E6c, E6e and E6g | open |
+| T1 | test mode | a payment method that settles later could let an addition through before it's paid | open |
+
+> **M.D.'s note (11 November):** R1–R4: fix as recommended. S1, S2, S3 and T1: advice first.
+
+The review and its probe scripts are in the session notes, outside the repo. M.D.'s test-mode run
+and the switch (E6i's last two points) wait for E6j.
+
+##### E6j. Fixes from the re-check (0020, 0021)
+
+- R1, R2: count each free inspection on the team's owner too, per trade per month, in a table
+  that isn't deleted with a team. Refuse past the team's own allowance on either count.
+- R3: the `joined_as_observer` notice once a day per person.
+- R4: signed-in users can't read `compliance_items.reminder_token`.
+- SQL tests for each, broken on purpose in turn.
+- How E6j came out (0020 and 0021 changed in place, still unapplied):
+  - R1, R2 (0021): `owner_usage` counts each inspection that a team not on Pro starts on its
+    owner, per trade per month. It's kept when a team is deleted or handed over, and nobody
+    signed in can read or write it. `count_inspection()` refuses past the team's own allowance on
+    either count, saying the inspection "has been used in another team of this team's owner"
+    when it's the owner's count. `free_elsewhere()` still decides which team may use it, so D11's
+    "the team that was Free first keeps it" stands. Pro's visits aren't counted on the owner, and
+    a team given more (a launch offer) still has its number. `team_entitlements()` gives the
+    larger of the two counts as `visits_used`, so the usage line and Start agree with the
+    database without any change to the app.
+  - R3 (0020): the notice carries a `once_key` per person per day. Someone else joining is still
+    told of.
+  - R4 (0020): signed-in users read every column of `compliance_items` but `reminder_token`.
+    Nothing in the app read it, and the due list works as before. A column added to the table
+    later needs its own select grant. Re-running 0007 grants the whole table again, so run 0020
+    and 0021 again after it (`stripe.md` step 8).
+  - 0020's check gains `tokens_hidden`, and 0021's gains `counted_per_person`.
+  - SQL suite 827 (26 new). 8 breaks made on purpose, all caught (three after making their
+    checks report rather than stop the suite). The re-check's probes, run again, find R1–R4
+    closed: one free inspection a month per person in a trade however teams are deleted or
+    handed over, one notice for any number of joins in a day, and no token for anyone signed in.
 
 ### Phase F — Reminders (M.D.'s note in 2.8)
 

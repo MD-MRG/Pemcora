@@ -3372,9 +3372,9 @@ check("E6e: with Cron, fitting seats runs hourly, after the billing notices",
 su("drop schema cron cascade")
 v = verification("0020_observers.sql")
 v["scheduled"] = True   # checked just above, with the stand-in
-check("E6e: 0020's check: everyone seated, writes and files need a seat, members can't seat themselves, invitations say which, scheduled",
+check("E6e: 0020's check: everyone seated, writes and files need a seat, members can't seat themselves, invitations say which, tokens hidden, scheduled",
       v["everyone_seated"] and v["writes_need_a_seat"] and v["files_need_a_seat"] and v["members_cannot_seat_themselves"]
-      and v["invites_say_seat"] and v["scheduled"] and v["enforced"] is True, str(v))
+      and v["invites_say_seat"] and v["tokens_hidden"] and v["scheduled"] and v["enforced"] is True, str(v))
 check("E6e: every member who was there keeps a seat (the legacy team's two)",
       su("select bool_and(has_seat) from public.team_members where team_id = %s", [T0])[0][0] is True)
 
@@ -3498,6 +3498,34 @@ check("E6e: joining a full Pro team by code: in, as an observer, and the owners 
       res.get("status") == "joined" and res.get("seat") is False and seat_of(WT, WJ) is False
       and note and note[0][0]["email"] == "e6e-joiner@observers.test", f"{res} {note}")
 
+
+def joined_notices(team, uid):
+    return su("""select count(*) from public.team_notices
+                  where team_id = %s and kind = 'joined_as_observer' and payload ->> 'user_id' = %s""",
+              [team, str(uid)])[0][0]
+
+
+# E6j (R3 of the E6i re-check): leaving and joining again doesn't email the owners again.
+for _ in range(3):
+    act(WJ, "delete from public.team_members where team_id = %s and user_id = %s", [WT, WJ])
+    one(WJ, "select public.join_team(%s)", [WT_CODE])
+check("E6j (R3): leaving and joining again the same day: still one notice for that person",
+      joined_notices(WT, WJ) == 1 and seat_of(WT, WJ) is False, str(joined_notices(WT, WJ)))
+WJ2 = user("e6j-another@observers.test")
+one(WJ2, "select public.join_team(%s)", [WT_CODE])
+act(WJ2, "delete from public.team_members where team_id = %s and user_id = %s", [WT, WJ2])
+check("E6j (R3): …while someone else joining is told of", joined_notices(WT, WJ2) == 1)
+
+# E6j (R4): a check's reminder token is the client's link, not the team's to read.
+refused("E6j (R4): an observer can't read a check's reminder token (it works the email's link signed out)", WB,
+        "select reminder_token from public.compliance_items where team_id = %s", [WT], sqlstate="42501")
+refused("E6j (R4): …nor can a member with a seat", WM,
+        "select reminder_token from public.compliance_items where team_id = %s", [WT], sqlstate="42501")
+check("E6j (R4): …while the rest of the check reads as before",
+      act(WB, "select count(*) from public.compliance_items where team_id = %s and next_due_on is not null", [WT])[0][0] == 1)
+check("E6j (R4): …and so does the due list",
+      act(WM, "select count(*) from public.due_list(%s, 400, 3)", [WT])[0][0] >= 1)
+
 # The owner gives and takes seats.
 refused("E6e: giving a seat when every seat is taken is refused", WO,
         "select public.set_member_seat(%s, %s, true)", [WT, WB], sqlstate="PT402")
@@ -3603,9 +3631,9 @@ print("\n— Step E6g: one Free team per trade; Custom List on Pro")
 # them on the live project would; 0021 says to run it again after, so that's first.
 run_file(NEW / "0021_free_teams_and_custom_list.sql")
 v = verification("0021_free_teams_and_custom_list.sql")
-check("E6g: 0021's check: trades set, since-when kept, a second Free team has none, Custom List on Pro",
+check("E6g: 0021's check: trades set, since-when kept, a second Free team has none, counted per person, Custom List on Pro",
       v["trades_set"] and v["free_since_kept"] and v["owner_since_kept"] and v["second_free_team_has_none"]
-      and v["custom_list_on_pro"] and v["enforced"] is True, str(v))
+      and v["counted_per_person"] and v["custom_list_on_pro"] and v["enforced"] is True, str(v))
 check("E6g: the trades: AV, and the three electrical packs together; core has none",
       dict(su("select id, trade from public.packs order by id")) ==
       {"av": "av", "core": None, "electrical_general": "electrical", "qld_electrical": "electrical", "vic_rental": "electrical"})
@@ -3756,6 +3784,99 @@ su("delete from public.team_packs where team_id = %s and pack_id = 'qld_electric
 for fn, args in (("free_elsewhere(%s)", [GA]), ("team_trade(%s)", [GA]), ("free_and_owned_since(%s)", [GA])):
     refused(f"E6g: {fn.split('(')[0]}() isn't callable by anyone signed in", G1, f"select public.{fn}", args, sqlstate="42501")
 
+# ── E6j: the free inspection is counted on the person too (R1, R2 of the E6i re-check) ──
+
+
+def owner_count(uid, trade):
+    rows = su("""select visits_started from public.owner_usage
+                  where user_id = %s and trade = %s and period = date_trunc('month', public.local_day(now()))::date""",
+              [uid, trade])
+    return rows[0][0] if rows else 0
+
+
+VISIT_SQL = "insert into public.visits (team_id, location_id, kind) values (%s, %s, %s)"
+
+
+def can_start(uid, team, loc, kind):
+    """Whether a visit starts, as a check rather than an error, so a break shows as a FAIL."""
+    try:
+        act(uid, VISIT_SQL, [team, loc, kind])
+        return True
+    except psycopg.Error:
+        return False
+
+# R1: the Free team deleted and made again.
+J1 = user("e6j-one@trades.test")
+JA = one(J1, "select id from public.create_organisation('J Sparks', 'provider', 'vic_rental')")
+_, JA_L = add_site(J1, JA, "J One House")
+start_visit(J1, JA, JA_L, "vic_smoke_alarm")
+check("E6j: a Free team's inspection is counted on its owner too", owner_count(J1, "electrical") == 1)
+_, JA_L2 = add_site(J1, JA, "J Two House")
+refused("E6j (R1): the team's free inspection is used", J1, VISIT_SQL, [JA, JA_L2, "vic_smoke_alarm"], sqlstate="PT402")
+act(J1, "delete from public.teams where id = %s", [JA])
+JB = one(J1, "select id from public.create_organisation('J Sparks Again', 'provider', 'vic_rental')")
+check("E6j (R1): its owner deletes it and makes another Free electrical team (they own none now)", JB is not None)
+check("E6j (R1): …which says this month's free inspection is used",
+      g_ent(J1, JB)["visit_limit"] == 1 and g_ent(J1, JB)["visits_used"] == 1,
+      json.dumps({k: g_ent(J1, JB)[k] for k in ("visit_limit", "visits_used")}))
+_, JB_L = add_site(J1, JB, "J Three House")
+refused("E6j (R1): …and refuses a visit, saying it went in another team", J1, VISIT_SQL, [JB, JB_L, "vic_smoke_alarm"],
+        sqlstate="PT402", contains="used in another team")
+check("E6j (R1): …and the refusal used nothing", owner_count(J1, "electrical") == 1 and usage(JB)[1] == 0,
+      str(usage(JB)))
+JAV = one(J1, "select id from public.create_organisation('J AV', 'provider', 'av')")
+_, JAV_L = add_site(J1, JAV, "J AV House")
+check("E6j: …while the person's other trade has its own", can_start(J1, JAV, JAV_L, "maintenance")
+      and owner_count(J1, "av") == 1)
+
+# R2: the used team handed to another account.
+J2 = user("e6j-two@trades.test")
+J2H = user("e6j-helper@trades.test")
+KA, KA_CODE = act(J2, "select id, invite_code from public.create_organisation('K AV', 'provider', 'av')")[0]
+KB = one(J2, "select id from public.create_organisation_for_pro('K AV Two', 'provider', 'av', '', null, '{}')")
+_, KA_L = add_site(J2, KA, "K One House")
+start_visit(J2, KA, KA_L, "maintenance")
+one(J2, "select public.set_member_seat(%s, %s, false)", [KA, J2])
+one(J2H, "select public.join_team(%s)", [KA_CODE])
+act(J2, "select public.transfer_ownership(%s, %s)", [KA, J2H])
+check("E6j (R2): the used team handed to another account: the owner's other Free AV team is the one now",
+      g_ent(J2, KB)["free_elsewhere"] is False and g_ent(J2, KB)["visit_limit"] == 1)
+check("E6j (R2): …but its owner's free inspection this month is used", g_ent(J2, KB)["visits_used"] == 1)
+_, KB_L = add_site(J2, KB, "K Two House")
+refused("E6j (R2): …so a visit there is refused", J2, VISIT_SQL, [KB, KB_L, "maintenance"], sqlstate="PT402")
+_, KA_L2 = add_site(J2H, KA, "K Three House")
+refused("E6j (R2): …and the new owner can't use the handed team again this month (its own count)", J2H,
+        VISIT_SQL, [KA, KA_L2, "maintenance"], sqlstate="PT402")
+check("E6j (R2): …nor has the new owner's own count moved", owner_count(J2H, "av") == 0)
+
+# Pro's visits aren't free ones, and a team's own allowance still sets the number.
+J3 = user("e6j-three@trades.test")
+KP = one(J3, "select id from public.create_organisation('K Paid', 'provider', 'av')")
+g_pro(KP)
+_, KP_L = add_site(J3, KP, "K Paid House")
+start_visit(J3, KP, KP_L, "maintenance")
+check("E6j: a Pro team's visits aren't counted on its owner", owner_count(J3, "av") == 0)
+KF = one(J3, "select id from public.create_organisation('K Free', 'provider', 'av')")
+_, KF_L = add_site(J3, KF, "K Free House")
+check("E6j: …so the owner's Free team beside it has its inspection", can_start(J3, KF, KF_L, "maintenance"))
+su("update public.subscriptions set monthly_visit_limit = 2 where team_id = %s", [KF])
+_, KF_L2 = add_site(J3, KF, "K Free Two")
+check("E6j: a team given more free inspections (a launch offer) has them", can_start(J3, KF, KF_L2, "maintenance")
+      and owner_count(J3, "av") == 2)
+_, KF_L3 = add_site(J3, KF, "K Free Three")
+refused("E6j: …and no more", J3, VISIT_SQL, [KF, KF_L3, "maintenance"], sqlstate="PT402")
+
+# With the limits off, counted and never refused.
+su("update public.app_settings set enforce_limits = false")
+_, JB_L2 = add_site(J1, JB, "J Four House")
+check("E6j: limits off: counted on the person as on the team, and nothing refused",
+      can_start(J1, JB, JB_L2, "vic_smoke_alarm") and owner_count(J1, "electrical") == 2)
+su("update public.app_settings set enforce_limits = true")
+refused("E6j: nobody signed in can read the person's count", J1, "select * from public.owner_usage", sqlstate="42501")
+refused("E6j: …or write it", J1,
+        "insert into public.owner_usage (user_id, trade, period) values (%s, 'av', date_trunc('month', now())::date)", [J1],
+        sqlstate="42501")
+
 # Re-run: since-when kept, not reset.
 fs_before = su("select free_since from public.subscriptions where team_id = %s", [GF])[0][0]
 os_before = su("select owner_since from public.team_members where team_id = %s and role = 'owner'", [GX])[0][0]
@@ -3765,6 +3886,7 @@ check("E6g: 0021 re-runs, keeping when teams became Free and when owners became 
       and su("select owner_since from public.team_members where team_id = %s and role = 'owner'", [GX])[0][0] == os_before
       and verification("0021_free_teams_and_custom_list.sql")["trades_set"])
 check("E6g: …and the handed-over team still has none", g_ent(G4, GX)["visit_limit"] == 0)
+check("E6j: …and the people's counts are kept", owner_count(J1, "electrical") == 2 and owner_count(J3, "av") == 2)
 
 print(f"\n{passes} passed, {failures} failed")
 sys.exit(1 if failures else 0)
