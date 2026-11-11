@@ -386,7 +386,7 @@ mistake.
 These secrets live only in Supabase. Never in `.env`, the app, the build, GitHub or the deploy
 workflow.
 
-### 8. Apply migrations 0015 to 0020
+### 8. Apply migrations 0015 to 0021
 
 One at a time, in order:
 
@@ -432,10 +432,17 @@ One at a time, in order:
     `files_need_a_seat` true, `members_cannot_seat_themselves` true, `invites_say_seat` true,
     `scheduled` true, `enforced` false. **Integrations → Cron → Jobs** now lists
     `pemcora-fit-seats` (37 minutes past every hour) too.
+15. **New query** again. Paste the whole of
+    `supabase/migrations/0021_free_teams_and_custom_list.sql`, select nothing, **Run**. Once the
+    limits are on, a person can own one Free team per kind of work (AV, electrical), and the
+    Custom List needs Pro.
+16. The last result should show `trades_set` true, `free_since_kept` true, `owner_since_kept`
+    true, `second_free_team_has_none` true, `custom_list_on_pro` true, `enforced` false.
 
-All six are safe to run again. None changes anything anyone sees: no team's plan moves until
-Stripe sends an event, and no reminder is added until a Pro team cancels or its card is
-declined.
+All seven are safe to run again, in this order: 0021 replaces functions from 0015, 0018 and
+0020, so if you ever re-run one of those, run 0021 again after it. None changes anything anyone
+sees: no team's plan moves until Stripe sends an event, and no reminder is added until a Pro
+team cancels or its card is declined.
 
 If `scheduled` says false, Cron couldn't be switched on from SQL: **Integrations → Cron →
 Enable**, then run 0016, 0017 and 0020 again.

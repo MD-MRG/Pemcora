@@ -1,14 +1,14 @@
 """
-Proves 0006 to 0020 on a throwaway local Postgres with a Supabase stub.
+Proves 0006 to 0021 on a throwaway local Postgres with a Supabase stub.
 
 Applies 0001-0005 (the real files from the repo), creates a "legacy" team the way
-the app did, then applies 0006 to 0020 twice (re-run safety) and drives every
+the app did, then applies 0006 to 0021 twice (re-run safety) and drives every
 gate, policy and RPC as real signed-in roles — RLS on, no superuser shortcuts.
 
     PGHOST=localhost PGUSER=postgres python3 docs/editions/test/run_tests.py supabase/migrations
 
 All the files live in supabase/migrations. A second folder, if given, is where
-0006 to 0020 are read from instead (a copy with a fix being tried, say).
+0006 to 0021 are read from instead (a copy with a fix being tried, say).
 
 Connection details come from the usual libpq variables (PGHOST, PGPORT, PGUSER,
 PGPASSWORD). It drops and recreates a database called pemcora_editions_test and
@@ -32,7 +32,7 @@ EDITIONS = ("0006_editions.sql", "0007_compliance_and_reports.sql", "0008_signup
             "0012_report_file_access.sql", "0013_received_reports.sql",
             "0014_certificates.sql", "0015_billing.sql", "0016_billing_notices.sql",
             "0017_notice_emails.sql", "0018_retire_create_team.sql", "0019_visit_site.sql",
-            "0020_observers.sql")
+            "0020_observers.sql", "0021_free_teams_and_custom_list.sql")
 STUB =Path(__file__).parent / "00_supabase_stub.sql"
 TEST_DB = "pemcora_editions_test"
 ADMIN = "dbname=postgres"
@@ -130,7 +130,7 @@ act(O, "insert into public.locations (id, client_id, team_id, address, suburb) v
     [L0, L0_CLIENT, T0])
 act(O, "insert into public.visits (team_id, location_id, kind, completed_at) values (%s, %s, 'maintenance', now())", [T0, L0])
 
-# ── 0006 to 0020, twice ────────────────────────────────────────────────────
+# ── 0006 to 0021, twice ────────────────────────────────────────────────────
 for attempt in (1, 2):
     for f in EDITIONS:
         try:
@@ -310,7 +310,7 @@ check("Pro with 3 seats: second person joins",
 act(A, "select public.create_invite(%s, 'c@test')", [TA])
 refused("a fourth person cannot even be invited (2 members + 1 invited = 3)", A,
         "select public.create_invite(%s, 'd@test')", [TA], contains="already invited", sqlstate="PT402")
-TA2 = one(A, "select id from public.create_organisation('Sparky North', 'provider', 'vic_rental')")
+TA2 = one(A, "select id from public.create_organisation_for_pro('Sparky North', 'provider', 'vic_rental', '', null, '{}')")   # a second electrical team (D11)
 refused("moving someone into a full team is refused", A,
         "select public.move_member(%s, %s, %s)", [B, TA, TA2], contains="seat", sqlstate="PT402")
 
@@ -1506,7 +1506,7 @@ refused("A3b: …so on Free the window cannot bring in a second one like it this
 print("\n— A3b item 9: clients, sites, floors and rooms stay in the team they were made in")
 T9U = user("t9-owner@recheck.test")
 T9A = one(T9U, "select id from public.create_organisation('T9 One', 'provider', 'av')")
-T9B = one(T9U, "select id from public.create_organisation('T9 Two', 'provider', 'av')")
+T9B = one(T9U, "select id from public.create_organisation_for_pro('T9 Two', 'provider', 'av', '', null, '{}')")   # a second AV team (D11)
 T9_C, T9_L = add_site(T9U, T9A, "T9 Client")
 T9_C2, _ = add_site(T9U, T9B, "T9 Other")
 T9_F, T9_R = uuid.uuid4(), uuid.uuid4()
@@ -1598,7 +1598,8 @@ B5_U = user("b5-owner@signup.test")
 
 
 def b5_team(name, account_type, pack, state=None, addons=()):
-    return one(B5_U, "select id from public.create_organisation(%s, %s, %s, '', %s, %s)",
+    # One person, many teams of a trade: made for Pro (D11), the same function underneath.
+    return one(B5_U, "select id from public.create_organisation_for_pro(%s, %s, %s, '', %s, %s)",
                [name, account_type, pack, state, list(addons)])
 
 
@@ -1640,7 +1641,7 @@ check("B5: a landlord's add-ons aren't noted", b5_row(b5_team("Rentals", "landlo
 
 b5_count = lambda: su("select count(*) from public.teams")[0][0]
 b5_before = b5_count()
-refused("B5: a state that doesn't exist is refused", B5_U,
+refused("B5: a state that doesn't exist is refused", user("b5-nowhere@signup.test"),
         "select public.create_organisation('Nowhere', 'provider', 'av', '', 'XX', '{}')", sqlstate="23514")
 refused("B5: an inspecting team still has to choose a pack", B5_U,
         "select public.create_organisation('No Pack', 'provider', null, '', 'VIC', '{}')", contains="Choose the pack")
@@ -1650,7 +1651,7 @@ check("B5: …and none of those left a team behind", b5_count() == b5_before, f"
 refused("B5: signed out, a team can't be made this way", None,
         "select public.create_organisation('Anon', 'provider', 'av', '', null, '{}')", sqlstate="42501")
 check("B5: 0006's three-argument call still means 0006's function",
-      b5_packs(one(B5_U, "select id from public.create_organisation('Short', 'provider', 'av')")) == ["av"])
+      b5_packs(one(user("b5-short@signup.test"), "select id from public.create_organisation('Short', 'provider', 'av')")) == ["av"])
 refused("B5: the team's state can't be changed from the app", B5_U,
         "update public.teams set state = 'VIC' where id = %s", [B5_AV], sqlstate="42501")
 refused("B5: …nor its noted add-ons", B5_U,
@@ -1664,6 +1665,7 @@ _, B5_L = add_site(B5_U, B5_AV, "B5 Site")
 start_visit(B5_U, B5_AV, B5_L, "maintenance")
 check("B5: a visit under it marks it used", b5_ent(B5_AV)["starter_in_use"] is True)
 b5_custom_t = b5_team("Custom Only", "provider", "av")
+su("update public.subscriptions set plan = 'pro', seats = 2 where team_id = %s", [b5_custom_t])   # Custom List is Pro's (E6g)
 _, B5_L2 = add_site(B5_U, b5_custom_t, "B5 Custom")
 start_visit(B5_U, b5_custom_t, B5_L2, "custom")
 check("B5: a Custom List visit doesn't, since it isn't under the pack", b5_ent(b5_custom_t)["starter_in_use"] is False)
@@ -1810,10 +1812,10 @@ run_file(NEW / "0007_compliance_and_reports.sql")   # leave the database as both
 # B5 again: 0006 and 0007 have just been re-run, by themselves and without 0008.
 print("\n— Step B5: re-running 0006 and 0007 by themselves doesn't undo 0008")
 check("B5: only the four public functions are still callable signed out", b5_anon_can_call() == B5_PUBLIC, str(b5_anon_can_call()))
-B5_AFTER = one(B5_U, "select id from public.create_organisation('After Re-run', 'provider', 'vic_rental', '', 'VIC', '{}')")
+B5_AFTER = one(user("b5-after@signup.test"), "select id from public.create_organisation('After Re-run', 'provider', 'vic_rental', '', 'VIC', '{}')")
 check("B5: the sign-up call still means the one function", b5_row(B5_AFTER)[1] == "VIC", str(b5_row(B5_AFTER)))
 check("B5: …and the short call the other",
-      b5_packs(one(B5_U, "select id from public.create_organisation('After Short', 'provider', 'av')")) == ["av"])
+      b5_packs(one(user("b5-after-short@signup.test"), "select id from public.create_organisation('After Short', 'provider', 'av')")) == ["av"])
 _, B5_AL = add_site(O, T0, "B5 After")
 B5_AV2 = start_visit(O, T0, B5_AL, "maintenance", completed=True)
 act(O, "insert into public.visit_exports (team_id, visit_id, revision, filename) values (%s, %s, 1, 'one.xlsx')", [T0, B5_AV2])
@@ -3581,7 +3583,7 @@ refused("E6e: …and re-run with update granted back, members still can't seat t
         "update public.team_members set has_seat = true where team_id = %s and user_id = %s", [WT, WM], sqlstate="42501")
 
 # Someone invited as an observer who signs up from the link: an observer, even with seats free.
-W2 = one(WO, "select id from public.create_organisation('Second Sparks', 'provider', 'vic_rental')")
+W2 = one(WO, "select id from public.create_organisation_for_pro('Second Sparks', 'provider', 'vic_rental', '', null, '{}')")   # a second electrical team (D11)
 su("update public.subscriptions set plan = 'pro', seats = 5 where team_id = %s", [W2])
 tok_obs = one(WO, "select token from public.create_invite(%s, 'e6e-signup@observers.test', '', false)", [W2])
 WS = user("e6e-signup@observers.test", invite_token=tok_obs)
@@ -3594,6 +3596,175 @@ check("E6e: an observer moved into a team with seats free arrives with a seat", 
 refused("E6e: …and moved into a full Free team, refused", WO,
         "select public.move_member(%s, %s, %s)", [WM, W2, WT], sqlstate="PT402")
 check("E6e: …staying where they were", seat_of(W2, WM) is True and seat_of(WT, WM) is None)
+
+# ── E6g: one Free team per person per trade (D11), and Custom List on Pro (0021) ──
+print("\n— Step E6g: one Free team per trade; Custom List on Pro")
+# The re-runs above (0015, 0018, 0020) put their own versions back, as re-running
+# them on the live project would; 0021 says to run it again after, so that's first.
+run_file(NEW / "0021_free_teams_and_custom_list.sql")
+v = verification("0021_free_teams_and_custom_list.sql")
+check("E6g: 0021's check: trades set, since-when kept, a second Free team has none, Custom List on Pro",
+      v["trades_set"] and v["free_since_kept"] and v["owner_since_kept"] and v["second_free_team_has_none"]
+      and v["custom_list_on_pro"] and v["enforced"] is True, str(v))
+check("E6g: the trades: AV, and the three electrical packs together; core has none",
+      dict(su("select id, trade from public.packs order by id")) ==
+      {"av": "av", "core": None, "electrical_general": "electrical", "qld_electrical": "electrical", "vic_rental": "electrical"})
+
+
+def g_ent(uid, team):
+    return one(uid, "select public.team_entitlements(%s)", [team])
+
+
+def g_pro(team, seats=2):
+    su("update public.subscriptions set plan = 'pro', status = 'active', seats = %s, cancel_at = null where team_id = %s", [seats, team])
+
+
+def g_free(team):
+    su("update public.subscriptions set plan = 'free', status = 'canceled' where team_id = %s", [team])
+
+
+G1 = user("e6g-one@trades.test")
+GA = one(G1, "select id from public.create_organisation('G AV', 'provider', 'av')")
+check("E6g: a person's first Free AV team: the free inspection", g_ent(G1, GA)["visit_limit"] == 1 and g_ent(G1, GA)["free_elsewhere"] is False)
+refused("E6g: a second Free AV team is refused, offering an upgrade", G1,
+        "select public.create_organisation('G AV Two', 'provider', 'av')", sqlstate="PT402", contains="already have a Free AV team")
+try:
+    act(G1, "select public.create_organisation('G AV Two', 'provider', 'av', '', null, '{}')")
+    check("E6g: …by the sign-up screen's call too, with its own hint", False, "it was allowed")
+except psycopg.Error as e:
+    check("E6g: …by the sign-up screen's call too, with its own hint", e.sqlstate == "PT402" and e.diag.message_hint == "one_free_team",
+          f"{e.sqlstate} {e.diag.message_hint}")
+GE = one(G1, "select id from public.create_organisation('G Sparks', 'provider', 'vic_rental')")
+check("E6g: a Free electrical team beside it is fine: another trade", GE is not None and g_ent(G1, GE)["visit_limit"] == 1)
+refused("E6g: …but a second electrical one isn't, whichever state's pack", G1,
+        "select public.create_organisation('G Qld', 'provider', 'qld_electrical')", sqlstate="PT402", contains="electrical")
+GL = one(G1, "select id from public.create_organisation('G Rentals', 'landlord')")
+GL2 = one(G1, "select id from public.create_organisation('G Rentals Two', 'agency')")
+check("E6g (D15): landlord and agency accounts aren't counted", GL is not None and GL2 is not None)
+
+# Made for Pro: there, but no free inspection until it is.
+GA2 = one(G1, "select id from public.create_organisation_for_pro('G AV Two', 'provider', 'av', '', null, '{}')")
+check("E6g: made to be paid for, a second Free AV team exists", GA2 is not None)
+check("E6g: …with no free inspection, and the app is told why",
+      g_ent(G1, GA2)["visit_limit"] == 0 and g_ent(G1, GA2)["free_elsewhere"] is True, json.dumps({k: g_ent(G1, GA2)[k] for k in ("visit_limit", "free_elsewhere")}))
+check("E6g: …while the first keeps its own", g_ent(G1, GA)["visit_limit"] == 1 and g_ent(G1, GA)["free_elsewhere"] is False)
+_, GA2_L = add_site(G1, GA2, "G Two House")
+refused("E6g: …so a visit there is refused, saying why", G1,
+        "insert into public.visits (team_id, location_id, kind) values (%s, %s, 'maintenance')", [GA2, GA2_L],
+        sqlstate="PT402", contains="Another Free team you own")
+refused("E6g: the flag that lets it be made doesn't outlast its call", G1,
+        "select public.create_organisation('G AV Three', 'provider', 'av')", sqlstate="PT402")
+g_pro(GA2)
+start_visit(G1, GA2, GA2_L, "maintenance")
+check("E6g: once it's Pro it works, and the first keeps its inspection",
+      su("select count(*) from public.visits where team_id = %s", [GA2])[0][0] == 1 and g_ent(G1, GA)["visit_limit"] == 1)
+
+# Dropping to Free: the team that was Free first keeps the inspection.
+g_free(GA2)
+check("E6g: dropped back to Free beside an older Free AV team: none for it", g_ent(G1, GA2)["visit_limit"] == 0)
+g_pro(GA2)
+su_raw("update public.subscriptions set cancel_at = now() - interval '1 hour' where team_id = %s", [GA2])
+check("E6g: …and the same when Pro ends by the clock, with no change to the plan row",
+      g_ent(G1, GA2)["is_pro"] is False and g_ent(G1, GA2)["visit_limit"] == 0)
+G2 = user("e6g-two@trades.test")
+GP = one(G2, "select id from public.create_organisation('G Paying', 'provider', 'av')")
+g_pro(GP)
+GF = one(G2, "select id from public.create_organisation('G Free', 'provider', 'av')")
+check("E6g: on Pro, a team doesn't stop its owner making a Free one in its trade", GF is not None)
+g_free(GP)
+check("E6g: the paying one then drops to Free: the one that was Free first keeps the inspection",
+      g_ent(G2, GF)["visit_limit"] == 1 and g_ent(G2, GP)["visit_limit"] == 0)
+
+G5 = user("e6g-five@trades.test")
+GQ = one(G5, "select id from public.create_organisation('G Lapsed', 'provider', 'av')")
+g_pro(GQ)
+su_raw("update public.subscriptions set cancel_at = now() - interval '1 hour' where team_id = %s", [GQ])   # Pro ended an hour ago…
+GR = one(G5, "select id from public.create_organisation_for_pro('G Newer', 'provider', 'av', '', null, '{}')")   # …before this was made
+check("E6g: Pro that ended by the clock counts from when it ended: that team was Free first and keeps the inspection",
+      g_ent(G5, GQ)["visit_limit"] == 1 and g_ent(G5, GR)["visit_limit"] == 0,
+      json.dumps({"lapsed": g_ent(G5, GQ)["visit_limit"], "newer": g_ent(G5, GR)["visit_limit"]}))
+
+# D14: a Free team handed over to someone who already owns one in that trade.
+G3 = user("e6g-three@trades.test")
+G4 = user("e6g-four@trades.test")
+GX, GX_CODE = act(G3, "select id, invite_code from public.create_organisation('G Handed', 'provider', 'av')")[0]
+g_pro(GX)
+one(G4, "select public.join_team(%s)", [GX_CODE])
+g_free(GX)   # Free first…
+GY = one(G4, "select id from public.create_organisation('G Own', 'provider', 'av')")   # …then G4's own…
+act(G3, "select public.transfer_ownership(%s, %s)", [GX, G4])   # …then G4 is handed the older one
+check("E6g (D14): handed a Free team when you already own one in that trade: none for the handed one, though it was Free first",
+      g_ent(G4, GX)["visit_limit"] == 0 and g_ent(G4, GY)["visit_limit"] == 1,
+      json.dumps({"handed": g_ent(G4, GX)["visit_limit"], "own": g_ent(G4, GY)["visit_limit"]}))
+
+# A starter swap into a trade already held.
+refused("E6g: a Free team can't swap its starter into a trade its owner has a Free team in", G1,
+        "select public.choose_starter_pack(%s, 'av')", [GE], sqlstate="PT402", contains="already have a Free AV team")
+act(G1, "select public.choose_starter_pack(%s, 'qld_electrical')", [GE])
+check("E6g: …but within its own trade it can", su("select pack_id from public.team_packs where team_id = %s and source = 'starter'", [GE]) == [("qld_electrical",)])
+
+# With the limits off, nothing is refused.
+su("update public.app_settings set enforce_limits = false")
+GO = one(G1, "select id from public.create_organisation('G AV Off', 'provider', 'av')")
+check("E6g: limits off: a second Free team in a trade is made as before", GO is not None)
+su("update public.app_settings set enforce_limits = true")
+
+# Custom List on Pro.
+_, GA_L = add_site(G1, GA, "G Custom House")
+refused("E6g: a Free team can't start a Custom List", G1,
+        "insert into public.visits (team_id, location_id, kind) values (%s, %s, 'custom')", [GA, GA_L],
+        sqlstate="PT402", contains="Custom lists come with Pro")
+check("E6g: …and the refusal used nothing", (g_ent(G1, GA)["visits_used"] or 0) == 0, str(g_ent(G1, GA)["visits_used"]))
+g_pro(GA)
+GCV = start_visit(G1, GA, GA_L, "custom")
+check("E6g: on Pro it can", GCV is not None)
+g_free(GA)
+act(G1, "update public.visits set completed_at = now() where id = %s", [GCV])
+check("E6g: a Custom List started on Pro can still be finished after dropping to Free",
+      su("select completed_at is not null from public.visits where id = %s", [GCV])[0][0])
+check("E6g: …and stays readable", act(G1, "select count(*) from public.visits where id = %s", [GCV])[0][0] == 1)
+su("update public.app_settings set enforce_limits = false")
+start_visit(G1, GA, GA_L, "custom")
+check("E6g: limits off: a Free team starts a Custom List as before",
+      su("select count(*) from public.visits where team_id = %s and kind = 'custom'", [GA])[0][0] == 2)
+su("update public.app_settings set enforce_limits = true")
+
+# Free again, then a newer team: the one Free again first keeps it (free_since
+# moves when the plan does, and isn't left for "now" to stand in for).
+G6 = user("e6g-six@trades.test")
+GS = one(G6, "select id from public.create_organisation('G Back', 'provider', 'av')")
+g_pro(GS)
+g_free(GS)
+GT = one(G6, "select id from public.create_organisation_for_pro('G Later', 'provider', 'av', '', null, '{}')")
+check("E6g: Free again before a newer team was made: the one Free again keeps the inspection",
+      g_ent(G6, GS)["visit_limit"] == 1 and g_ent(G6, GT)["visit_limit"] == 0,
+      json.dumps({"back": g_ent(G6, GS)["visit_limit"], "later": g_ent(G6, GT)["visit_limit"]}))
+
+# A swap within a trade is fine even beside another Free team in it.
+GE2 = one(G1, "select id from public.create_organisation_for_pro('G Sparks Two', 'provider', 'vic_rental', '', null, '{}')")
+act(G1, "select public.choose_starter_pack(%s, 'electrical_general')", [GE2])
+check("E6g: a swap within its trade is fine, though its owner has another Free electrical team",
+      su("select pack_id from public.team_packs where team_id = %s and source = 'starter'", [GE2]) == [("electrical_general",)])
+
+# 0021's own copy of the visit gate keeps E6c's rule: an add-on needs Pro.
+su("insert into public.team_packs (team_id, pack_id, source) values (%s, 'qld_electrical', 'addon') on conflict do nothing", [GA])
+refused("E6g: …and 0021's visit gate still refuses an add-on's visit once Pro has lapsed (E6c)", G1,
+        "insert into public.visits (team_id, location_id, kind) values (%s, %s, 'qld_smoke_alarm')", [GA, GA_L],
+        sqlstate="PT402", contains="does not have")
+su("delete from public.team_packs where team_id = %s and pack_id = 'qld_electrical'", [GA])
+
+for fn, args in (("free_elsewhere(%s)", [GA]), ("team_trade(%s)", [GA]), ("free_and_owned_since(%s)", [GA])):
+    refused(f"E6g: {fn.split('(')[0]}() isn't callable by anyone signed in", G1, f"select public.{fn}", args, sqlstate="42501")
+
+# Re-run: since-when kept, not reset.
+fs_before = su("select free_since from public.subscriptions where team_id = %s", [GF])[0][0]
+os_before = su("select owner_since from public.team_members where team_id = %s and role = 'owner'", [GX])[0][0]
+run_file(NEW / "0021_free_teams_and_custom_list.sql")
+check("E6g: 0021 re-runs, keeping when teams became Free and when owners became owners",
+      su("select free_since from public.subscriptions where team_id = %s", [GF])[0][0] == fs_before
+      and su("select owner_since from public.team_members where team_id = %s and role = 'owner'", [GX])[0][0] == os_before
+      and verification("0021_free_teams_and_custom_list.sql")["trades_set"])
+check("E6g: …and the handed-over team still has none", g_ent(G4, GX)["visit_limit"] == 0)
 
 print(f"\n{passes} passed, {failures} failed")
 sys.exit(1 if failures else 0)

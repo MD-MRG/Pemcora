@@ -2447,6 +2447,35 @@ run the test-mode checks again.
 - `gate_visit_pack()` refuses a new `custom` visit on Free once limits are on (402, hint
   `upgrade`). Custom visits already there stay viewable, and an open one can be finished.
 - SQL tests.
+- How E6g came out (migration 0021, not applied):
+  - `packs.trade`: `av`, and `electrical` for `vic_rental`, `qld_electrical` and
+    `electrical_general` (G2's state packs set theirs as they're added). A team's trade is its
+    starter pack's; a landlord or agency has none, so isn't counted (D15).
+  - Making a second Free team in a trade the person owns one in is refused, 402 with hint
+    `one_free_team` (still an upgrade to the app), "You already have a Free AV team. Each
+    person has one Free team per kind of work: upgrade that one, or make this one on Pro."
+    The sign-up screen's six-argument call goes through the same check. A Free team's
+    starter swap into such a trade is refused the same way; within its own trade it's fine.
+  - `create_organisation_for_pro()` (the sign-up call's six arguments) makes it anyway, for
+    E6h's "make it on Pro": the refusal is guidance, and the guard is the inspection. Such a
+    team, or any second Free team in a trade, gets a monthly limit of 0, with its own words
+    when a visit is refused ("Another Free team you own does this kind of work…"), and
+    `team_entitlements()` says `free_elsewhere` for the usage line.
+  - Who keeps the inspection goes by the later of when the team became Free and when its
+    owner became its owner: `subscriptions.free_since` (kept by a trigger; Pro ended by the
+    clock counts from that end) and `team_members.owner_since`. So a team dropping to Free
+    beside an older Free one has none, and so does one handed over to someone who already
+    owns one (D14), even if it was Free first. Ties go by team id.
+  - Custom List: as planned. A refused start uses nothing.
+  - 0021 replaces functions from 0015, 0018 and 0020: re-running any of those means running
+    0021 again after (its header, and `stripe.md` step 8, sub-steps 15 and 16).
+  - 20 breaks made on purpose: 19 caught (three after new tests: Free again before a newer
+    team, a swap within a trade beside another Free team, 0021's copy of the add-on rule).
+    The one left can't happen: a landlord holds no starter pack, so counting landlords
+    changes nothing; the check is kept as a margin.
+  - SQL suite 801 (37 new). Older tests that gave one person a second team in a trade now
+    make it for Pro, or with another person where the call itself is what's tested; one that
+    started a Custom List on Free makes the team Pro first.
 
 ##### E6h. One Free team per trade, and Custom List on Pro, in the app
 
