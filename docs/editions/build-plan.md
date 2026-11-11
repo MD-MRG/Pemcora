@@ -63,6 +63,8 @@ use more tokens. `max` can overthink, so keep it for review passes.
 | D2–D3 sending, report links and saving | `xhigh` | public links, short-lived file links and the email check protect landlords' data |
 | D4 landlord side | `medium` | screens on top of finished functions |
 | E1–E5 billing | `xhigh` | money, and webhooks that can arrive late, twice or out of order |
+| E6c–E6h, the review's fixes | `xhigh` | seats, observers and every write policy on field data |
+| E6i, after those fixes | `max`, in a fresh session | a re-check of only what E6c–E6h changed, before the limits are switched on |
 | F reminders | `high` | one email per cycle, working opt-out links, no duplicates |
 | G state packs | `high` | the research must be accurate; a licensed electrician still checks every list |
 | H tests and docs | `high` for `tests/rls.mjs`, `medium` for docs | |
@@ -89,8 +91,9 @@ use more tokens. `max` can overthink, so keep it for review passes.
 | Decision | Detail |
 |---|---|
 | One app, sold as editions | Packs per trade and state, not separate apps |
-| Free plan | 1 seat, 1 inspection a month, the starter pack, no photos |
-| Pro plan | paid seats, unlimited inspections, add-on packs, photos, logo on reports, re-check reminders |
+| Free plan | 1 seat, 1 inspection a month, the starter pack, no photos, no Custom List (M.D., 11 November), one Free team per person per trade (D11) |
+| Pro plan | paid seats, observers, unlimited inspections, add-on packs, Custom List, photos, logo on reports, re-check reminders |
+| Seats and observers | a member holds a seat (does field work) or is an observer (reads only); seats change in Pemcora, not Stripe's portal (M.D.'s note in 2.7) |
 | Sending reports | free on both plans |
 | Where limits live | in the database, because the app's key is public; the app only explains them |
 | Limits at launch | shipped switched off; they count but refuse nothing until billing is live |
@@ -118,7 +121,7 @@ database tables.
 
 | Pack | Workflows | Repeats every | Who gets it |
 |---|---|---|---|
-| `core` | `custom` | — | every team |
+| `core` | `custom` | — | every team; starting a Custom List needs Pro (M.D., 11 November) |
 | `av` | `maintenance`, `commissioning` | set by the team or per client (2.8) | AV integrators |
 | `vic_rental` | `vic_electrical_safety`, `vic_smoke_alarm` | 24 and 12 months, fixed by law | electricians in Victoria |
 | `qld_electrical` (renamed from `qld_smoke`) | `qld_smoke_alarm`, `qld_electrical_safety` (new) | 12 months fixed; 24 months default, adjustable | electricians in Queensland |
@@ -153,7 +156,7 @@ database tables.
 
 | How | Who sets it | Example |
 |---|---|---|
-| `core` | every team, automatically | custom lists |
+| `core` | every team, automatically | custom lists (starting one needs Pro) |
 | Starter pack, one per team | owner or admin, at sign-up | an electrician in Victoria gets `vic_rental` |
 | Add-on | the billing webhook, once paid | an AV firm adds `vic_rental` |
 | Granted free (`comped`) | M.D., in the SQL editor | the existing team's `av` |
@@ -193,6 +196,23 @@ Choosing an add-on goes to checkout (add-ons come with Pro; decision D2).
   dates all stay, and the app keeps them viewable even though it hides that pack's pages.
 - A team's type (provider, landlord or agency) is fixed when it's created. Someone who does
   both, such as an electrician who owns rentals, has one team of each kind.
+
+> **M.D.'s note (11 November, decision D11): one Free team per person per trade.** The
+> trades are AV (`av`) and electrical (`vic_rental`, `qld_electrical`, `electrical_general`
+> and each state pack to come). A person can own one Free AV team and one Free electrical
+> team. A team that drops to Free while its owner already owns a Free team in that trade
+> gets no free inspection.
+
+- Making a second Free team in a trade the person already owns one in is refused, with an
+  offer to upgrade. That covers a new team and a starter swap that changes trade.
+- A team that drops to Free (cancelled, or a declined card past its 7 days) while its owner
+  already owns a Free team in that trade gets no free inspection: it stays readable and its
+  open visits can be finished, but it starts nothing new until it upgrades. The team that
+  was Free first keeps its inspection.
+- Defaults, to confirm with M.D. (D14, D15): the same for a Free team handed over to someone
+  who already owns a Free team in that trade; landlord and agency accounts aren't counted,
+  since they hold no pack and no inspections.
+- One person with several email addresses counts as several people (section 6).
 - A new inspecting team never silently gets AV. The new sign-up always passes a pack; only
   today's `create_team()` keeps the AV fallback, until the new sign-up replaces it.
 
@@ -200,16 +220,19 @@ Choosing an add-on goes to checkout (add-ons come with Pro; decision D2).
 
 | | Free | Pro | Enforced by |
 |---|---|---|---|
-| People in the team | 1 (just the owner) | the seats paid for, or unlimited | the database, when someone joins, accepts an invite or is moved in, and when an invite is sent |
-| Inspections a month | 1 | unlimited | the database, when a visit is saved for the first time |
+| Seats (people doing field work) | 1 | the seats paid for, or unlimited | the database, when someone joins, accepts an invite or is moved in, when an invite is sent, and on every write to field data (2.7) |
+| Observers (read only) | none can be added; members left over from Pro stay as observers | any number | the database (2.7) |
+| Inspections a month | 1 (none for a second Free team in a trade, D11) | unlimited | the database, when a visit is saved for the first time |
 | Packs | the starter pack | starter plus paid add-ons | the database, when a visit is started |
+| Custom List | no new ones | yes | the database, when a visit is started |
 | Photo evidence | no | yes | the database, on upload and on the photo record |
 | Your logo on reports | no | yes | the app, until reports are made on the server |
 | Re-check reminder emails | no | yes | the daily reminder job |
 | Sending reports to landlords | yes | yes | not limited |
 
 A team counts as Pro when its plan is Pro and its status is active, trialing, or past due
-for less than 7 days. A cancelled team, or one with no plan record, is treated as Free.
+for less than 7 days, and it isn't paused past the end of the period it was paused in
+(2.6). A cancelled team, or one with no plan record, is treated as Free.
 
 ### 2.5 Monthly inspection allowance
 
@@ -253,10 +276,35 @@ the same day currently count as 2 inspections.
   visits before then:" with the list of open visits. Admins get emails 7 days and 1 day
   before. After the period ends, Free limits apply to new actions; visits still open stay
   editable so no work is lost (decision D4).
-- **Downgrading deletes nothing.** Extra members stay, but nobody new can join. Old photos
-  stay, but new ones are refused. The team drops back to 1 inspection a month. The database
-  won't remove paid add-on packs when they're cancelled, so the billing webhook does it
-  (step E2, M.D.'s note).
+- **Downgrading deletes nothing.** Extra members stay, as observers (2.7), and nobody new
+  can join. Old photos stay, but new ones are refused. The team drops back to 1 inspection
+  a month. The database won't remove paid add-on packs when they're cancelled, so the
+  billing webhook does it (step E2, M.D.'s note). Add-on packs follow Pro: a team the
+  database treats as Free (a declined card past its 7 days) loses them at the next billing
+  event, as on a cancellation (E6c).
+
+> **M.D.'s note (11 November): additions are charged at once.** A team has one billing
+> date, the day its subscription started. A seat or pack added later is charged straight
+> away for the rest of that month, pro rata, then renews with everything else on the
+> team's date. Example: Pro with 1 seat on 2 March costs A$29 on 2 March; a second seat on
+> 8 March costs about A$23.39 on 8 March (25 of the 31 days to 2 April); on 2 April and
+> each 2nd after, both seats are A$58 together. Each seat can't have its own date: in
+> Stripe that would mean a subscription per seat, so several charges a month for one team.
+
+- **Adding a seat or a pack** charges the card at once. A declined card means no seat and no
+  pack. Nothing can be added while a payment is overdue, or while the team isn't Pro.
+  (This replaces E1c's "charged on the next invoice", `stripe.md` question 3.)
+- **Removing a seat** is credited for the rest of the month on the next invoice (Stripe's
+  default). The owner first picks who loses a seat (2.7).
+
+> **M.D.'s note (11 November): paused billing.** A subscription paused in Stripe shows as
+> Paused in Pemcora. It stays Pro until the end of the billing period it was paused in,
+> then is Free. Resuming makes it active again.
+
+- **Paused.** Pemcora's portal doesn't offer pausing; this covers a pause made in Stripe's
+  dashboard (`pause_collection`, or Stripe's own `paused` status). Stripe keeps rolling
+  periods over while paused, so the end date is kept from the first paused event and never
+  moves later, as `past_due_since` is. The app shows a Paused banner with the date.
 
 ### 2.7 Seats and invitations
 
@@ -275,6 +323,43 @@ the same day currently count as 2 inspections.
   are taken."
 - Invitations gain an optional name field so the notice can name the person. Without it,
   the notice uses the email address.
+- **Changed for Pro by the observers note below (11 November):** on Pro the person who
+  misses out joins as an observer instead. The three bullets above still hold on Free.
+
+> **M.D.'s note (11 November): seats and observers.** Each member either holds a seat or is
+> an observer. The role (owner, admin, member) decides who manages the team: invites,
+> seats, billing. The seat decides who does field work. An owner or admin without a seat
+> still manages the team. Observers are read-only: they see clients, sites, visits in
+> progress, sent reports and how many were done, but can't create or edit anything, and
+> can't export Excel or PDF reports or send them. When the paid seats go down, the owner
+> picks who becomes an observer; nobody's account is removed, and only the owner removes
+> people. The owner can add people as observers and give them a seat once one is bought.
+> Adding observers is Pro only: a Free team can't add any. Members left over when a team
+> drops to Free stay, as observers.
+>
+> On Pro, an invitation or join code used when every seat is taken brings the person in as
+> an observer, and the owners and admins get a notice: "Jane Smith (jane@example.com)
+> joined as an observer because all seats are taken". The person sees that they're an
+> observer until a seat is given to them. On Free it's refused, as above.
+
+- **Seats change in Pemcora, not in Stripe's portal.** The portal's "Update quantities" is
+  turned off. Adding seats is charged at once (2.6). Lowering them goes to Stripe only after
+  the owner has picked who loses a seat, and never below the people holding seats.
+- **If Stripe's seats drop below the people holding them some other way** (a change in
+  Stripe's dashboard, or Pro ending, which leaves Free's 1 seat), an owner holding a seat
+  keeps it and the most recently seated others become observers, at once. The owners and admins get a
+  notice to rearrange.
+- **Inviting.** An invitation says whether it's for a seat or as an observer. Seat
+  invitations still count against seats (above); observer invitations are Pro only.
+- **The database enforces it.** Every write to field data and every report action (send,
+  resend, withdraw, recording an export) needs a seat. Reading needs only membership. Team
+  management stays with the role.
+- **Exports** are made in the browser from data an observer can read, so "no export" for
+  observers is kept by the app; the database refuses recording one and refuses sending
+  (section 6).
+- Defaults, to confirm with M.D. (D13, D16): a Free team's one seat is the owner's, and the
+  owner can give it to another member; there's no cap on observers on Pro, since they're
+  read-only.
 
 ### 2.8 Due dates, regular PM visits and reminders
 
@@ -2096,6 +2181,135 @@ starter pack. Built into `apply_billing()` with E1a (0015).
   - SQL suite: the re-use test now fails as it should (old address, old date), plus the typo
     window and its limits. `tests/visit-site.mjs`, 9 checks.
 
+##### The pre-E6 security review (11 November)
+
+A separate `max` review of everything on `editions-phase-e` up to 2ba8ffa (0.1), read-only,
+its probes run on the local test database only. Nobody can make a team Pro by themselves,
+reach another team's data, forge a Stripe event or call `notify-admins` without its secret.
+The holes are in how much is paid for:
+
+| # | Severity | In one line | Fixed in |
+|---|---|---|---|
+| H1 | High | seats lowered in Stripe's portal after people joined: many people on Pro for one seat's price | E6d, E6e, E6f |
+| M1 | Medium | add-on packs granted before they're paid for, even to a team the database treats as Free | E6c, E6d |
+| L1 | Low | a report sent at the same moment as a site rename: two addresses from one counted visit | E6c |
+| L2 | Low | a stale read of the same second, applied after the subscription ended, brings Pro back | E6c |
+| L3 | Low | the webhook trusts Checkout's `client_reference_id`, which a Payment Link lets anyone set | E6d |
+| L4 | Low | any signed-in account can make `billing` call Stripe without limit | E6d |
+| D11 | decision | one person can run any number of Free teams | E6g, E6h |
+| S1 | hardening | a subscription paused in Stripe stays Pro | E6c, E6d |
+| S2 | minor | `_site_of()` still callable by the service-role key | E6c |
+
+M.D. decided each (11 November): the notes in 2.3 (D11), 2.6 (additions at once, paused),
+2.7 (observers) and 2.1 (Custom List on Pro). L1–L4 and S2 as the review recommended. The
+review and its probe scripts are in the session notes, outside the repo.
+
+Order: retiring `create_team()` (0018) was E6a and the visit's site (0019) E6b; the fixes
+follow as E6c–E6h, one commit each. 0015–0019 aren't applied yet, so the billing fixes
+change them in place. Observers
+rewrite live policies from 0001 and 0007, so they're a new migration, 0020; D11 and the
+Custom List gate are 0021. `enforce_limits` stays `false` until E6i is done and M.D. has
+run the test-mode checks again.
+
+##### E6c. Billing fixes in the database (0015, 0019)
+
+- M1: in `apply_billing()`, add-ons follow Pro: they're kept only while the team is
+  provider, live, and comped or `team_is_pro()`. The first event after day 7 of a declined
+  card removes them, with the `packs_removed` notice; that also closes E1a's "known" gap.
+- L2: `stripe_events` keeps the status each event applied. An event about a subscription
+  already applied as `canceled` or `incomplete_expired` is recorded as `older` and changes
+  nothing.
+- S1: `subscriptions.paused_until`. `apply_billing()` takes whether the subscription is
+  paused; the first paused event sets it to that period's end and it never moves later;
+  resuming clears it. `team_is_pro()` (replaced in 0015) ends Pro at it. E3's hourly job
+  treats it as an end date (`pro_ending` notices).
+- L1: `delivery_visit_site()` and `sync_visit_sites()` lock the visit rows (`for no key
+  update`) before reading or changing `site`, so a send and a rename at the same moment
+  queue. Tested with two connections, both orders, as F7/F8.
+- S2: `_site_of()` revoked from `service_role` too.
+- SQL tests for each, and the review's probes P1–P4 turned into tests that now fail to
+  break in.
+
+##### E6d. The webhook, `billing` and the Stripe setup
+
+- L3: `billingArgs()` takes the team only from `metadata.team_id` (subscription, then
+  session), never `client_reference_id`.
+- S1: the webhook passes whether the subscription is paused (`pause_collection` set, or
+  status `paused`).
+- M1: adding a pack uses `proration_behavior=always_invoice` and
+  `payment_behavior=error_if_incomplete`, so it's charged at once and a declined card adds
+  nothing. `decide()` refuses `add` unless the team is Pro now and not past due.
+- H1: a new `seats` action (owners and admins) changes the Pro quantity: an increase is
+  charged at once as above; a decrease is refused below the people holding seats (the
+  owner unseats people first, E6f). The portal's "Update quantities" is turned off.
+- L4: `prices` is kept in memory for 5 minutes; Checkout and `seats` are capped per team per
+  minute.
+- `stripe-setup --check` requires "Update quantities" off and pausing off in the portal.
+  `stripe.md` step 4 and the tests change to match (seats from Settings, a pack charged at
+  once, a declined card when adding, a pause made in the dashboard).
+- Node tests in `tests/stripe-webhook.mjs`, `tests/billing.mjs` and `tests/stripe-setup.mjs`.
+
+##### E6e. Observers in the database (0020)
+
+- `team_members.has_seat` and `seated_at`. Every member there now gets a seat, once.
+- `is_team_worker(team)`: a member holding a seat, among the first N of the team's
+  seat-holders (owners first, then by `seated_at`), N being `team_seat_limit()`. So when
+  seats drop, the most recently seated lose field work at once, with no gap; flags are then
+  made to match (by `apply_billing()` on an event, and by the hourly job when Pro ends by
+  time) and the owners and admins get a `seats_reduced` notice.
+- Policies: every table under field data (clients, locations, floors, rooms, visits,
+  visit_rooms, assets, attachments, compliance_items, visit_exports) splits into a read
+  policy on `is_team_member()` and write policies on `is_team_worker()`. The storage upload
+  policies and the writing functions (sending, resending and withdrawing reports, signing
+  off, and the rest that write field data) ask for a seat too. Team management keeps the
+  role.
+- Seat gates (`gate_team_seats`, `gate_team_invites`, `claim_seat`, `move_member`) count
+  seat-holders. On Pro, a full team takes the person in as an observer with a
+  `joined_as_observer` notice naming them; on Free it's refused as today. Invitations gain
+  a `seat` flag; observer invitations are Pro only.
+- `set_member_seat(team, user, bool)`: the owner gives or takes a seat. Giving one is
+  refused when the seats are full. On Free the owner may give the one seat away (D13).
+- SQL tests: an observer can read and can't write anything, by table and by function; the
+  seat races; a seat drop by event and by time; existing teams unchanged.
+
+##### E6f. Observers in the app
+
+- Observers get a read-only mode: no Start, edit, Export or Send, and a line saying they're
+  an observer until a seat is given to them. Their unsent local changes stay on the device,
+  marked "Not saved", as for a refused visit (2.2).
+- Teams page: each member shows Seat or Observer; the owner gives or takes seats; inviting
+  asks seat or observer.
+- Settings → Plan and billing: change the number of seats through `billing`'s `seats`
+  action. Lowering it asks the owner to pick who loses a seat first.
+- New notices (`joined_as_observer`, `seats_reduced`) on the Teams page and in
+  `notify-admins`' emails; a Paused banner (S1).
+- Browser tests for each, and the Node tests for the new emails.
+
+##### E6g. One Free team per trade, and Custom List on Pro (0021)
+
+- `packs.trade` (`av`, `electrical`; `core` and none for landlords).
+- `create_organisation()` and `choose_starter_pack()` refuse a second Free team in a trade
+  the person already owns one in (402, hint `upgrade`).
+- `team_visit_limit()` gives 0 to a Free team whose owner already owns a Free team in the
+  same trade that was Free first (a `free_since` on the plan row). Default D14:
+  `transfer_ownership()` counts the same.
+- `gate_visit_pack()` refuses a new `custom` visit on Free once limits are on (402, hint
+  `upgrade`). Custom visits already there stay viewable, and an open one can be finished.
+- SQL tests.
+
+##### E6h. One Free team per trade, and Custom List on Pro, in the app
+
+- Sign-up and a new team on the Teams page: the refusal offers Pro for the new team.
+- Start custom list and Settings' Custom List tab go behind the upgrade sheet on Free.
+- A Free team with no free inspection (D11) says why on the usage line.
+- Browser tests.
+
+##### E6i. Re-check, then the switch
+
+- A fresh `max` session reviews only what E6c–E6h changed (0.1).
+- M.D. applies 0015–0021, deploys the functions and runs `stripe.md`'s tests in test mode.
+- With M.D.'s go-ahead: `update public.app_settings set enforce_limits = true;`
+
 ### Phase F — Reminders (M.D.'s note in 2.8)
 
 #### F1. Daily reminder job
@@ -2178,8 +2392,12 @@ Northern Territory, and for Queensland's electrical check:
 | D8 | Reminders for landlords about their own tracker | not in the first release |
 | D9 | Who can upgrade and manage billing | owners and admins |
 | D10 | Store lease dates for Queensland rentals (due within 30 days before each lease) | not yet; the 12-month repeat stands in |
-| D11 | One person running several Free teams, each with its own inspection a month | allowed, since limits are per team; revisit before E6 |
+| D11 | One person running several Free teams, each with its own inspection a month | settled with M.D. (11 November): one Free team per person per trade (2.3) |
 | D12 | Unsaved work on a device that finds it was signed out from another device (C5) | kept for the next sign-in there, as Sign out's "Keep it" does, since it exists nowhere else; confirm with M.D. at C5 |
+| D13 | A Free team's one seat | the owner's, and the owner can give it to another member; confirm with M.D. before E6e |
+| D14 | A Free team handed over to someone who already owns a Free team in that trade | no free inspection, as a team dropping to Free (2.3); confirm with M.D. before E6g |
+| D15 | Landlord and agency accounts under D11 | not counted: they hold no pack and no inspections; confirm with M.D. before E6g |
+| D16 | A cap on observers on Pro | none, since they're read-only; confirm with M.D. before E6e |
 
 ## 6. Known limits
 
@@ -2223,6 +2441,11 @@ Northern Territory, and for Queensland's electrical check:
 - A label photo needs a connection when it's taken: the device keeps no copy to send later
   (M.D.'s choice for C2). Everything else about the item saves offline. A photo replaced by a
   newer one stays in the bucket, and the screens show only the newest.
+- An observer can't export reports only because the app doesn't offer it: PDFs and
+  spreadsheets are made in the browser from data an observer may read. The database refuses
+  recording an export and refuses sending (2.7).
+- One person with several email addresses counts as several people for D11's one Free team
+  per trade.
 
 ## 7. Sources for the pack lists
 
