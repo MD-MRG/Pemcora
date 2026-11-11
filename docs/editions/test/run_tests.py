@@ -3103,5 +3103,230 @@ check("E6: a visit without one gets the site as it is now", e6s_site(E6S_Y)["add
 check("E6: …and a re-run doesn't move one that's kept", e6s_site(E6S_V) == OLD_SITE and e6s_site(E6S_W)["address"] == "Typo House Rd")
 check("E6: no visit anywhere is left without its site", su("select count(*) from public.visits where site is null")[0][0] == 0)
 
+# ── E6c: the pre-E6 review's billing fixes (0015, 0016, 0019) ───────────────
+print("\n— Step E6c: add-ons follow Pro, an ended subscription stays ended, paused, and a send racing a rename")
+E6C_CALL = E1_CALL[:-1] + ", p_paused => %s::boolean)"
+
+
+def e6c_bill(team, at, paused=False, period=None, no_period=False, **kw):
+    """One event as E1a's, with whether the subscription is paused and its own period end (or none)."""
+    args = e1_args(team, at, **kw)
+    if period is not None or no_period:
+        args[8] = period
+    args.append(paused)
+    return args[0], as_service(E6C_CALL, args)[0][0]
+
+
+def e6c_pro(team):
+    return su("select public.team_is_pro(%s)", [team])[0][0]
+
+
+def e6c_paused(team):
+    return su("select status, paused_until from public.subscriptions where team_id = %s", [team])[0]
+
+
+v = verification("0015_billing.sql")
+check("E6c: 0015's check: one shape of apply_billing(), the webhook's alone, and paused ends Pro",
+      v["webhook_can_call"] and v["others_cannot_call"] and v["one_shape"] and v["paused_ends_pro"], str(v))
+
+# M1 — add-ons follow Pro, not just a live subscription.
+M1_U, M1_T = e3_team("Lapsed Sparks")
+_, M1_L = add_site(M1_U, M1_T, "Lapsed House")
+_, r = e6c_bill(M1_T, 0, sub="sub_m1", customer="cus_m1", seats=1, addons=["qld_electrical"])
+check("E6c: (Pro with an add-on)", r["is_pro"] is True and ("qld_electrical", "addon") in e1_packs(M1_T), str(r))
+M1_NINE = su("select date_trunc('second', now()) - interval '9 days'")[0][0]
+_, r = e6c_bill(M1_T, 10, sub="sub_m1", customer="cus_m1", kind="invoice.payment_failed", status="past_due", seats=1,
+                past_due_since=M1_NINE, addons=["qld_electrical", "electrical_general", "av"])
+check("E6c (M1): past day 7 of a declined card the team is Free, and an event naming more packs adds none",
+      r["is_pro"] is False and r["packs_added"] == [] and e1_packs(M1_T) == [("vic_rental", "starter")], f"{r} {e1_packs(M1_T)}")
+check("E6c (M1): …and the add-on it had goes, with the notice that Pro ended",
+      r["packs_removed"] == ["qld_electrical"]
+      and e1_notices(M1_T)[-1] == {"packs": ["qld_electrical"], "reason": "subscription_ended"}, str(e1_notices(M1_T)))
+_, r = e6c_bill(M1_T, 20, sub="sub_m1", customer="cus_m1", kind="invoice.paid", seats=1, addons=["qld_electrical"])
+check("E6c (M1): paid, it's Pro again with its add-on back",
+      r["is_pro"] is True and ("qld_electrical", "addon") in e1_packs(M1_T), f"{r} {e1_packs(M1_T)}")
+_, r = e6c_bill(M1_T, 30, sub="sub_m1", customer="cus_m1", kind="invoice.payment_failed", status="past_due", seats=1,
+                past_due_since=e1_at(30), addons=["qld_electrical"])
+check("E6c (M1): inside the 7 days of a declined card it keeps its add-on, as before",
+      r["is_pro"] is True and ("qld_electrical", "addon") in e1_packs(M1_T), f"{r} {e1_packs(M1_T)}")
+
+# …and at the moment a visit starts, without waiting for Stripe's next event.
+su("update public.subscriptions set past_due_since = now() - interval '8 days' where team_id = %s", [M1_T])
+check("E6c: (day 8 by the clock: Free, the add-on row still there)",
+      not e6c_pro(M1_T) and ("qld_electrical", "addon") in e1_packs(M1_T))
+refused("E6c (M1): a visit under the add-on is refused once Pro has lapsed, with the upgrade code", M1_U,
+        "insert into public.visits (team_id, location_id, kind) values (%s, %s, 'qld_smoke_alarm')", [M1_T, M1_L],
+        contains="does not have", sqlstate="PT402")
+start_visit(M1_U, M1_T, M1_L, "vic_smoke_alarm")
+check("E6c (M1): …while its starter pack still starts one", su(
+    "select count(*) from public.visits where team_id = %s and kind = 'vic_smoke_alarm'", [M1_T])[0][0] == 1)
+su("insert into public.team_packs (team_id, pack_id, source) values (%s, 'qld_electrical', 'addon')", [T0])
+E6C_T0V = act(O, "insert into public.visits (team_id, location_id, kind) values (%s, %s, 'qld_smoke_alarm') returning id", [T0, L0])[0][0]
+check("E6c (M1): a comped team (Pro for free) starts a visit under a paid add-on", E6C_T0V is not None)
+su_raw("delete from public.visits where id = %s", [E6C_T0V])
+su("delete from public.team_packs where team_id = %s and pack_id = 'qld_electrical'", [T0])
+
+# L2 — an ended subscription stays ended.
+L2_U, L2_T = e3_team("Ended Sparks")
+e6c_bill(L2_T, 0, sub="sub_l2", customer="cus_l2", seats=2, addons=["qld_electrical"])
+e6c_bill(L2_T, 30, sub="sub_l2", customer="cus_l2", kind="customer.subscription.deleted", status="canceled", seats=2,
+         addons=["qld_electrical"])
+check("E6c: (the subscription ended: Free, no add-on)",
+      e1_plan(L2_T)[:2] == ("free", "canceled") and e1_packs(L2_T) == [("vic_rental", "starter")])
+L2_STALE, r = e6c_bill(L2_T, 30, sub="sub_l2", customer="cus_l2", kind="invoice.payment_failed", status="past_due",
+                       seats=2, past_due_since=e1_at(30), addons=["qld_electrical"])
+row = e1_plan(L2_T)
+check("E6c (L2): a stale read of the same second, applied after the end, changes nothing and is kept as older",
+      r["outcome"] == "older" and e1_outcome(L2_STALE) == "older" and row[:2] == ("free", "canceled") and row[7] is None
+      and e1_packs(L2_T) == [("vic_rental", "starter")] and not e6c_pro(L2_T), f"{r} {row[:8]}")
+_, r = e6c_bill(L2_T, 40, sub="sub_l2", customer="cus_l2", status="active", seats=2)
+check("E6c (L2): …nor does anything later about that subscription", r["outcome"] == "older" and e1_plan(L2_T)[0] == "free", str(r))
+_, r = e6c_bill(L2_T, 50, sub="sub_l2b", customer="cus_l2", kind="checkout.session.completed", seats=1)
+check("E6c (L2): …while the team's next subscription is taken up as before",
+      r["outcome"] == "applied" and e1_plan(L2_T)[:3] == ("pro", "active", 1), str(r))
+e6c_bill(L2_T, 60, sub="sub_l2b", customer="cus_l2", status="incomplete_expired", seats=1)
+_, r = e6c_bill(L2_T, 60, sub="sub_l2b", customer="cus_l2", status="active", seats=1)
+check("E6c (L2): incomplete_expired is final too", r["outcome"] == "older" and e1_plan(L2_T)[0] == "free", str(r))
+_, r = e6c_bill(L2_T, 70, sub="sub_l2c", customer="cus_l2", status="unpaid", seats=1)
+_, r = e6c_bill(L2_T, 80, sub="sub_l2c", customer="cus_l2", kind="invoice.paid", status="active", seats=1)
+check("E6c (L2): unpaid isn't final: paid afterwards, it's Pro again",
+      r["outcome"] == "applied" and e1_plan(L2_T)[:2] == ("pro", "active"), str(r))
+
+# S1 — paused in Stripe: Pro until the end of the period it was paused in.
+S1_U, S1_T = e3_team("Paused Sparks")
+_, S1_L = add_site(S1_U, S1_T, "Paused House")
+S1_END = su("select date_trunc('second', now()) + interval '3 days'")[0][0]
+e6c_bill(S1_T, 0, sub="sub_s1", customer="cus_s1", seats=2, addons=["qld_electrical"], period=S1_END)
+_, r = e6c_bill(S1_T, 10, paused=True, sub="sub_s1", customer="cus_s1", seats=2, addons=["qld_electrical"], period=S1_END)
+check("E6c (S1): paused in Stripe: still Pro, with its add-on, until the end of that period",
+      r["is_pro"] is True and e6c_paused(S1_T) == ("active", S1_END) and ("qld_electrical", "addon") in e1_packs(S1_T),
+      f"{r} {e6c_paused(S1_T)}")
+_, r = e6c_bill(S1_T, 20, paused=True, sub="sub_s1", customer="cus_s1", seats=2, addons=["qld_electrical"],
+                period=S1_END + timedelta(days=30))
+check("E6c (S1): Stripe rolling the period on while paused doesn't move the end later",
+      e6c_paused(S1_T)[1] == S1_END, str(e6c_paused(S1_T)))
+n = su("select count(*) from public.team_notices where team_id = %s and kind = 'pro_ending'", [S1_T])[0][0]
+su(E3_RUN)
+check("E6c (S1): the hourly job gives the owners and admins the week's 'Pro ends' notice for that date",
+      [(s, e) for (s, e, _) in e3_notices(S1_T)][n:] == [("week", S1_END)], str(e3_notices(S1_T)))
+check("E6c (S1): …and the app still sees Pro", one(S1_U, "select public.team_entitlements(%s)", [S1_T])["is_pro"] is True)
+_, r = e6c_bill(S1_T, 30, sub="sub_s1", customer="cus_s1", seats=2, addons=["qld_electrical"], period=S1_END + timedelta(days=30))
+check("E6c (S1): resumed, the end is cleared and it's Pro as before",
+      r["is_pro"] is True and e6c_paused(S1_T) == ("active", None), str(e6c_paused(S1_T)))
+S1_PAST = su("select date_trunc('second', now()) - interval '1 hour'")[0][0]
+_, r = e6c_bill(S1_T, 40, paused=True, sub="sub_s1", customer="cus_s1", seats=2, addons=["qld_electrical"], period=S1_PAST)
+check("E6c (S1): paused past the end of its period: Free, and the add-on goes as Pro ended",
+      r["is_pro"] is False and e1_packs(S1_T) == [("vic_rental", "starter")]
+      and e1_notices(S1_T)[-1] == {"packs": ["qld_electrical"], "reason": "subscription_ended"}, f"{r} {e1_notices(S1_T)}")
+refused("E6c (S1): …so a visit under that pack is refused", S1_U,
+        "insert into public.visits (team_id, location_id, kind) values (%s, %s, 'qld_smoke_alarm')", [S1_T, S1_L],
+        sqlstate="PT402")
+S1B_U, S1B_T = e3_team("Paused Status Sparks")
+_, r = e6c_bill(S1B_T, 0, sub="sub_s1b", customer="cus_s1b", status="paused", seats=1, period=S1_END)
+check("E6c (S1): Stripe's own 'paused' status is the same: kept as active, Pro until the period's end",
+      r["outcome"] == "applied" and r["is_pro"] is True and e1_plan(S1B_T)[0] == "pro"
+      and e6c_paused(S1B_T) == ("active", S1_END), f"{r} {e6c_paused(S1B_T)}")
+_, r = e6c_bill(S1B_T, 20, sub="sub_s1b", customer="cus_s1b", status="active", seats=1, period=S1_END + timedelta(days=30))
+check("E6c (S1): …and active again, the end is cleared", e6c_paused(S1B_T) == ("active", None), str(e6c_paused(S1B_T)))
+_, r = e6c_bill(S1B_T, 30, paused=True, sub="sub_s1b", customer="cus_s1b", seats=1, no_period=True)
+check("E6c (S1): paused with no period end known: Pro ends at once, not never",
+      r["is_pro"] is False and e6c_paused(S1B_T)[1] is not None, f"{r} {e6c_paused(S1B_T)}")
+
+# S2 — the address lookup is the triggers' alone.
+service_refused("E6c (S2): the service-role key can't look up a site's address by id",
+                "select public._site_of(%s)", [L0])
+check("E6c (S2): …and 0019's check says so", verification("0019_visit_site.sql")["lookup_closed"])
+
+# L1 — a report sent at the same moment as the site is renamed.
+L1_U, L1_T = e3_team("Race Sparks")
+_, L1_LOC = add_site(L1_U, L1_T, "Race House")
+L1_SEND = "select site->>'address' from public.send_report(%s, %s, '{}'::jsonb)"
+L1_RENAME = "update public.locations set address = %s where id = %s"
+
+
+def l1_race(first_sql, first_params, second_sql, second_params):
+    """The first in an open transaction, the second from another connection meanwhile; then the first commits."""
+    c1 = psycopg.connect(DSN, autocommit=True)
+    c2 = psycopg.connect(DSN, autocommit=True)
+    out = {}
+
+    def second():
+        try:
+            with c2.transaction():
+                _as_user(c2, L1_U)
+                c2.execute("set local lock_timeout = '10s'")
+                cur = c2.execute(second_sql, second_params)
+                out["second"] = cur.fetchall() if cur.description else "done"
+        except psycopg.Error as e:
+            out["second"] = f"{e.sqlstate}: {str(e).splitlines()[0]}"
+
+    with c1.transaction():
+        _as_user(c1, L1_U)
+        cur = c1.execute(first_sql, first_params)
+        out["first"] = cur.fetchall() if cur.description else "done"
+        t = threading.Thread(target=second)
+        t.start()
+        t.join(1.5)
+        out["waited"] = t.is_alive()
+    t.join(15)
+    c1.close()
+    c2.close()
+    return out
+
+
+def l1_live(visit):
+    return [a for (a,) in su("""select site->>'address' from public.report_deliveries
+                                 where visit_id = %s order by sent_at""", [visit])]
+
+
+# Send first: the rename waits, then sees the delivery and leaves the visit where it was.
+L1_V = start_visit(L1_U, L1_T, L1_LOC, "vic_smoke_alarm", completed=True)
+out = l1_race(L1_SEND, [L1_V, "landlord-a@race.test"], L1_RENAME, ["99 New Rd", L1_LOC])
+check("E6c (L1): a rename while a report is being sent waits for the send", out["waited"], str(out))
+check("E6c (L1): …then leaves the visit at the address the report went out with",
+      out.get("second") == "done" and e6s_site(L1_V)["address"] == "Race House St", f"{out} {e6s_site(L1_V)}")
+act(L1_U, E6S_SEND, [L1_V, "landlord-b@race.test"])
+check("E6c (L1): …so a second report from that visit is for the same address: one address per visit",
+      l1_live(L1_V) == ["Race House St", "Race House St"], str(l1_live(L1_V)))
+
+# Rename first: the send waits, then goes out for the new address, and only that one.
+_, L1_LOC2 = add_site(L1_U, L1_T, "Second Race House")
+su_raw("delete from public.team_usage where team_id = %s", [L1_T])
+L1_W = start_visit(L1_U, L1_T, L1_LOC2, "vic_smoke_alarm", completed=True)
+out = l1_race(L1_RENAME, ["7 Fixed St", L1_LOC2], L1_SEND, [L1_W, "landlord-c@race.test"])
+check("E6c (L1): a send while the site is being renamed waits for the rename", out["waited"], str(out))
+check("E6c (L1): …then goes out for the corrected address",
+      out.get("second") == [("7 Fixed St",)] and l1_live(L1_W) == ["7 Fixed St"], f"{out} {l1_live(L1_W)}")
+
+# A visit's own work isn't held up by a send: rooms and photos lock the visit only for key share.
+L1_C = psycopg.connect(DSN, autocommit=True)
+L1_D = psycopg.connect(DSN, autocommit=True)
+with L1_C.transaction():
+    _as_user(L1_C, L1_U)
+    L1_C.execute("select public.send_report(%s, %s, '{}'::jsonb)", [L1_W, "landlord-d@race.test"])
+    try:
+        with L1_D.transaction():
+            _as_user(L1_D, L1_U)
+            L1_D.execute("set local lock_timeout = '2s'")
+            # What a row pointing at the visit takes. (Inserting one would also
+            # wait on the team row, which a send has locked since 0011.)
+            L1_D.execute("select 1 from public.visits where id = %s for key share", [L1_W])
+        L1_OTHER = "not held up"
+    except psycopg.Error as e:
+        L1_OTHER = f"{e.sqlstate}: {str(e).splitlines()[0]}"
+L1_C.close()
+L1_D.close()
+check("E6c (L1): a send's lock on the visit doesn't block the key share lock its own records take",
+      L1_OTHER == "not held up", L1_OTHER)
+
+# Both files re-run, keeping all of it.
+run_file(NEW / "0015_billing.sql")
+run_file(NEW / "0016_billing_notices.sql")
+run_file(NEW / "0019_visit_site.sql")
+check("E6c: 0015, 0016 and 0019 re-run, still one apply_billing() and the lookup closed",
+      verification("0015_billing.sql")["one_shape"] and verification("0019_visit_site.sql")["lookup_closed"])
+_, r = e6c_bill(L2_T, 30, sub="sub_l2", customer="cus_l2", status="active", seats=2)
+check("E6c: …and an ended subscription still stays ended", r["outcome"] == "older", str(r))
+
 print(f"\n{passes} passed, {failures} failed")
 sys.exit(1 if failures else 0)

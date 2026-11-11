@@ -29,6 +29,12 @@
 --   A sent report copies the visit's site (report_deliveries.site), not the
 --   site as it is now, whatever send_report() looked up.
 --
+--   A send and a rename at the same moment queue on the visit row (E6c, from
+--   the pre-E6 review's L1): whichever is first decides, and the other sees
+--   it. Without that, the send could copy the old address while the rename,
+--   not yet seeing the delivery, moved the visit to the new one, and a second
+--   send would go out for that.
+--
 -- The client's name isn't kept: a renamed client is still the same property.
 --
 -- Safe to re-run. Applied by M.D. in the Supabase SQL editor, after 0018.
@@ -85,6 +91,13 @@ returns trigger language plpgsql security definer set search_path = public as $$
 declare
   v_site jsonb := public._site_of(new.id);
 begin
+  -- A report being sent for one of these visits right now holds its visit row
+  -- (delivery_visit_site() below). Wait for it, then decide in a new statement
+  -- that sees its delivery (E6c, L1), so a send and a rename at the same
+  -- moment can't give two addresses for one visit. In id order, so two edits
+  -- of the same site queue rather than deadlock.
+  perform 1 from public.visits v where v.location_id = new.id order by v.id for no key update;
+
   update public.visits v
      set site = v_site
    where v.location_id = new.id
@@ -111,7 +124,10 @@ returns trigger language plpgsql security definer set search_path = public as $$
 declare
   v_site jsonb;
 begin
-  select site into v_site from public.visits where id = new.visit_id;
+  -- Held until the send commits, so a rename of the site waits for it and
+  -- then sees this delivery (E6c, L1). For no key update: the visit's own
+  -- foreign-key locks (its rooms, its photos) aren't blocked by it.
+  select site into v_site from public.visits where id = new.visit_id for no key update;
   if v_site is not null then new.site := v_site; end if;
   return new;
 end;
@@ -121,7 +137,9 @@ drop trigger if exists report_deliveries_visit_site on public.report_deliveries;
 create trigger report_deliveries_visit_site before insert on public.report_deliveries
   for each row execute function public.delivery_visit_site();
 
-revoke execute on function public._site_of(uuid)           from public, anon, authenticated;
+-- _site_of() is a definer that returns any site's address by id; nothing but
+-- these triggers calls it, so the service-role key may not either (E6c, S2).
+revoke execute on function public._site_of(uuid)           from public, anon, authenticated, service_role;
 revoke execute on function public.keep_visit_site()       from public, anon, authenticated;
 revoke execute on function public.gate_visit_site()       from public, anon, authenticated;
 revoke execute on function public.sync_visit_sites()      from public, anon, authenticated;
@@ -136,8 +154,8 @@ notify pgrst, 'reload schema';
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Verification — every_visit_has_site true, kept_on_start true,
--- members_cannot_change true, reports_copy_it true, enforced false (until the
--- end of E6).
+-- members_cannot_change true, reports_copy_it true, lookup_closed true,
+-- enforced false (until the end of E6).
 -- ─────────────────────────────────────────────────────────────────────────────
 
 select
@@ -149,4 +167,6 @@ select
                                                                            as members_cannot_change,
   exists (select 1 from pg_trigger where tgname = 'report_deliveries_visit_site' and not tgisinternal)
                                                                            as reports_copy_it,
+  not has_function_privilege('service_role', 'public._site_of(uuid)', 'execute')
+                                                                           as lookup_closed,
   (select enforce_limits from public.app_settings)                        as enforced;

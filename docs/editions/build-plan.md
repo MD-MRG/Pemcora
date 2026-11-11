@@ -209,7 +209,7 @@ Choosing an add-on goes to checkout (add-ons come with Pro; decision D2).
   already owns a Free team in that trade gets no free inspection: it stays readable and its
   open visits can be finished, but it starts nothing new until it upgrades. The team that
   was Free first keeps its inspection.
-- Defaults, to confirm with M.D. (D14, D15): the same for a Free team handed over to someone
+- Confirmed with M.D. (11 November, D14 and D15): the same for a Free team handed over to someone
   who already owns a Free team in that trade; landlord and agency accounts aren't counted,
   since they hold no pack and no inspections.
 - One person with several email addresses counts as several people (section 6).
@@ -357,7 +357,7 @@ the same day currently count as 2 inspections.
 - **Exports** are made in the browser from data an observer can read, so "no export" for
   observers is kept by the app; the database refuses recording one and refuses sending
   (section 6).
-- Defaults, to confirm with M.D. (D13, D16): a Free team's one seat is the owner's, and the
+- Confirmed with M.D. (11 November, D13 and D16): a Free team's one seat is the owner's, and the
   owner can give it to another member; there's no cap on observers on Pro, since they're
   read-only.
 
@@ -2229,6 +2229,34 @@ run the test-mode checks again.
 - S2: `_site_of()` revoked from `service_role` too.
 - SQL tests for each, and the review's probes P1–P4 turned into tests that now fail to
   break in.
+- How E6c came out (0015, 0016 and 0019 changed in place, still unapplied):
+  - M1: `apply_billing()` keeps add-ons only while the team is a provider, the subscription
+    is live, and the team is comped or `team_is_pro()`. Past day 7 of a declined card an
+    event removes them (notice reason `subscription_ended`, which the app and email already
+    word as "Pro ended") and adds none; paid again, they come back. Beyond the plan,
+    `gate_visit_pack()` (replaced in 0015) also refuses a visit under an add-on once the team
+    isn't Pro, so nothing waits for Stripe's next event. A comped team is Pro, so its paid
+    add-ons work as before.
+  - L2: `stripe_events.status` keeps each event's Stripe status. An event about a
+    subscription already applied as `canceled` or `incomplete_expired` is `older`. `unpaid`
+    isn't final: paid afterwards, the team is Pro again.
+  - S1: `subscriptions.paused_until`, and `apply_billing()` takes `p_paused` (the old shape
+    of the function is dropped, so there's one). Stripe's `paused` counts as live and is kept
+    as `active`, since the plan row's statuses are 0006's. No period end known means it ends
+    at once. `team_is_pro()` (replaced in 0015) ends Pro at it, and the hourly job's
+    `pro_ending` notices use the earlier of `cancel_at` and `paused_until`. The webhook
+    passing `p_paused` is E6d; the app's Paused banner is E6f.
+  - L1: both triggers lock the visit row `for no key update`; the rename takes its site's
+    visits in id order. A send already locks the team row (0011), so a team's other writes
+    wait for a send either way; the visit lock adds nothing to that.
+  - S2: `_site_of()` revoked from `service_role`; 0019's check gains `lookup_closed`, 0015's
+    `one_shape` and `paused_ends_pro` (`stripe.md` step 8).
+  - Not done: the review's optional end of Pro a few days after `current_period_end` without
+    an event. A lost renewal webhook would make a paying team Free, which is worse than the
+    gap it closes; Stripe retries a webhook for 3 days.
+  - SQL suite 697 (36 new), including both orders of a send racing a rename on two
+    connections. Each fix broken on purpose in turn: 16 breaks, all caught (one needed a
+    new test: a pause with no period end known).
 
 ##### E6d. The webhook, `billing` and the Stripe setup
 
@@ -2394,10 +2422,10 @@ Northern Territory, and for Queensland's electrical check:
 | D10 | Store lease dates for Queensland rentals (due within 30 days before each lease) | not yet; the 12-month repeat stands in |
 | D11 | One person running several Free teams, each with its own inspection a month | settled with M.D. (11 November): one Free team per person per trade (2.3) |
 | D12 | Unsaved work on a device that finds it was signed out from another device (C5) | kept for the next sign-in there, as Sign out's "Keep it" does, since it exists nowhere else; confirm with M.D. at C5 |
-| D13 | A Free team's one seat | the owner's, and the owner can give it to another member; confirm with M.D. before E6e |
-| D14 | A Free team handed over to someone who already owns a Free team in that trade | no free inspection, as a team dropping to Free (2.3); confirm with M.D. before E6g |
-| D15 | Landlord and agency accounts under D11 | not counted: they hold no pack and no inspections; confirm with M.D. before E6g |
-| D16 | A cap on observers on Pro | none, since they're read-only; confirm with M.D. before E6e |
+| D13 | A Free team's one seat | the owner's, and the owner can give it to another member: confirmed with M.D. (11 November) |
+| D14 | A Free team handed over to someone who already owns a Free team in that trade | no free inspection, as a team dropping to Free (2.3): confirmed with M.D. (11 November) |
+| D15 | Landlord and agency accounts under D11 | not counted: they hold no pack and no inspections: confirmed with M.D. (11 November) |
+| D16 | A cap on observers on Pro | none, since they're read-only: confirmed with M.D. (11 November) |
 
 ## 6. Known limits
 

@@ -365,7 +365,7 @@ One at a time, in order:
 1. Supabase dashboard → **SQL Editor** → **New query**.
 2. Paste the whole of `supabase/migrations/0015_billing.sql`, select nothing, **Run**.
 3. The last result should show `webhook_can_call` true, `others_cannot_call` true,
-   `events_closed` true, `enforced` false.
+   `events_closed` true, `one_shape` true, `paused_ends_pro` true, `enforced` false.
 4. **New query** again. Paste the whole of `supabase/migrations/0016_billing_notices.sql`,
    select nothing, **Run**. It switches on Supabase Cron (the `pg_cron` extension) if it
    isn't on, and schedules the "Pro ends" and "payment didn't go through" reminders every
@@ -395,7 +395,7 @@ One at a time, in order:
     can't turn an old visit into a report for somewhere else. Existing visits get their
     site's address as it is now.
 12. The last result should show `every_visit_has_site` true, `kept_on_start` true,
-    `members_cannot_change` true, `reports_copy_it` true, `enforced` false.
+    `members_cannot_change` true, `reports_copy_it` true, `lookup_closed` true, `enforced` false.
 
 All five are safe to run again. None changes anything anyone sees: no team's plan moves until
 Stripe sends an event, and no reminder is added until a Pro team cancels or its card is

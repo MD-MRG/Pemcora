@@ -34,6 +34,9 @@
 --   never ends their plan), not one already past its 7 days of a declined
 --   card, not one whose end has passed.
 --
+--   A subscription paused in Stripe ends Pro at subscriptions.paused_until
+--   (E6c, 0015), so that's an end date too: the earlier of the two.
+--
 -- It runs as its owner (the role the cron job runs as), so it needs no
 -- SECURITY DEFINER. Nobody else may run it: not anon, not a signed-in user,
 -- not the service-role key.
@@ -80,25 +83,31 @@ declare
   v_pro_ending     int;
   v_payment_failed int;
 begin
-  with due as (
-    select s.team_id,
-           s.cancel_at,
-           case when s.cancel_at - now() <= interval '1 day' then 'day' else 'week' end as stage
+  -- Pro ends at cancel_at, or at paused_until for a subscription paused in
+  -- Stripe (E6c), whichever comes first.
+  with ending as (
+    select s.team_id, least(s.cancel_at, s.paused_until) as ends_at
       from public.subscriptions s
      where s.plan = 'pro'
        and not s.comped
-       and s.cancel_at is not null
-       and s.cancel_at > now()
-       and s.cancel_at - now() <= interval '7 days'
-       and public.team_is_pro(s.team_id)
+  ),
+  due as (
+    select e.team_id,
+           e.ends_at,
+           case when e.ends_at - now() <= interval '1 day' then 'day' else 'week' end as stage
+      from ending e
+     where e.ends_at is not null
+       and e.ends_at > now()
+       and e.ends_at - now() <= interval '7 days'
+       and public.team_is_pro(e.team_id)
   ),
   added as (
     insert into public.team_notices (team_id, kind, payload, once_key)
     select d.team_id,
            'pro_ending',
-           jsonb_build_object('ends_at', d.cancel_at, 'stage', d.stage),
+           jsonb_build_object('ends_at', d.ends_at, 'stage', d.stage),
            'pro_ending:' || d.stage || ':'
-             || to_char(d.cancel_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+             || to_char(d.ends_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
       from due d
     on conflict (team_id, once_key) where once_key is not null do nothing
     returning 1
