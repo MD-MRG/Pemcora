@@ -33,7 +33,8 @@
 -- touched.
 --
 -- Re-running 0006 or 0008 puts the old behaviour back (0008 lets signed-in
--- people call create_team() again); run this again after either.
+-- people call create_team() again); run this again after either, and every
+-- file after it, in order, up to 0021 (E6j).
 --
 -- Safe to re-run. Applied by M.D. in the Supabase SQL editor, after 0017.
 

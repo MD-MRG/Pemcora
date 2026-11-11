@@ -293,6 +293,13 @@ of a puzzle later.
    Checkout, the portal and invoices) and a support email.
 4. **Settings → Billing → Invoice template:** add your **ABN** where it offers tax IDs (or in
    the footer if it doesn't). Nothing about GST: Pemcora isn't registered.
+5. **Settings → Payments → Payment methods:** **Cards** on (Apple Pay and Google Pay come with
+   it). Everything that settles days later off, **BECS Direct Debit** above all. A seat or pack
+   added later is charged at once and refused if the payment fails (E6d). A direct debit only
+   fails days afterwards, so the addition would go through first and be unpaid until Stripe
+   noticed. Checkout and the portal both offer whatever is on here. The script doesn't read
+   this setting, so it prints a `?` line to remind you to check it by eye (E6j, from the E6i
+   re-check's T1).
 
 ### 2. The test secret key
 
@@ -440,10 +447,12 @@ One at a time, in order:
     true, `second_free_team_has_none` true, `counted_per_person` true, `custom_list_on_pro` true,
     `enforced` false.
 
-All seven are safe to run again, in this order: 0021 replaces functions from 0015, 0018 and
-0020, so if you ever re-run one of those, run 0021 again after it. 0020 also hides a column
-that 0007 grants (a check's reminder token), so if you ever re-run 0007, run 0020 and 0021 again
-after it. None changes anything anyone
+All seven are safe to run again. Later files replace functions from earlier ones: 0015 and
+0020 replace some of 0005's to 0008's, 0020 hides a column that 0007 grants (a check's reminder
+token), and 0021 replaces some of 0015's, 0018's and 0020's. So if you ever re-run any migration
+by itself, from 0005 on, run every one after it again too, in order, up to 0021. Re-running
+0006 alone, for example, stops invitations working and switches off the paused, observer and
+one-Free-team rules until the ones after it are run. None changes anything anyone
 sees: no team's plan moves until Stripe sends an event, and no reminder is added until a Pro
 team cancels or its card is declined.
 
@@ -513,7 +522,7 @@ node scripts/stripe-setup.mjs --check
 ```
 
 Paste the `sk_test_` key again. `--check` makes nothing. Every line should be a ✓, plus the
-`?` line for retries (step 5). A ✗ line says what's wrong and where to fix it; fix it and run
+`?` lines for retries (step 5) and payment methods (step 1). A ✗ line says what's wrong and where to fix it; fix it and run
 this again. A price that's wrong is never changed by the script: archive it in Stripe
 (**Product catalogue** → the product → the price → **Archive**) and run step 3 again, which
 makes it afresh.
@@ -579,6 +588,9 @@ happens in one place.
 9. **Paused.** In Stripe, the team's subscription → **Actions → Pause payment collection**.
    The app shows the team as Paused with the date Pro ends (E6f), and Pro carries on until
    then. **Resume payment collection** in Stripe makes it active again.
+10. **Cards only.** On Checkout (test 1) and in the portal's **Add payment method**, only a
+    card is offered (with Apple Pay or Google Pay on a device that has them), never a bank
+    account or direct debit. If one shows, turn it off (step 1, item 5).
 
 **Checking what happened:**
 

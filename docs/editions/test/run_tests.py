@@ -3637,6 +3637,16 @@ check("E6g: 0021's check: trades set, since-when kept, a second Free team has no
 check("E6g: the trades: AV, and the three electrical packs together; core has none",
       dict(su("select id, trade from public.packs order by id")) ==
       {"av": "av", "core": None, "electrical_general": "electrical", "qld_electrical": "electrical", "vic_rental": "electrical"})
+# E6j (S1 of the E6i re-check): a state pack added later (G2) can't be left without a trade.
+try:
+    su("insert into public.packs (id, label) values ('test_state', 'A state pack added later')")
+    su("delete from public.packs where id = 'test_state'")
+    check("E6j (S1): a pack added without a trade is refused", False, "it was added")
+except psycopg.Error as e:
+    check("E6j (S1): a pack added without a trade is refused", e.sqlstate == "23514", f"{e.sqlstate}: {str(e).splitlines()[0]}")
+su("insert into public.packs (id, label, trade) values ('test_state', 'A state pack added later', 'electrical')")
+check("E6j (S1): …and taken with one", su("select trade from public.packs where id = 'test_state'") == [("electrical",)])
+su("delete from public.packs where id = 'test_state'")
 
 
 def g_ent(uid, team):
@@ -3877,6 +3887,55 @@ refused("E6j: …or write it", J1,
         "insert into public.owner_usage (user_id, trade, period) values (%s, 'av', date_trunc('month', now())::date)", [J1],
         sqlstate="42501")
 
+# E6j (S2): how often checks are due is a setting, and stays with the role.
+SO = user("e6j-s2-owner@intervals.test")
+ST, ST_CODE = act(SO, "select id, invite_code from public.create_organisation('S2 AV', 'provider', 'av')")[0]
+g_pro(ST, seats=1)
+SA = user("e6j-s2-admin@intervals.test")
+one(SA, "select public.join_team(%s)", [ST_CODE])   # every seat taken: an observer
+act(SO, "select public.set_member_role(%s, %s, 'admin')", [ST, SA])
+SM = user("e6j-s2-member@intervals.test")
+one(SM, "select public.join_team(%s)", [ST_CODE])   # an observer too, and a plain member
+SC, SL = add_site(SO, ST, "S2 House")
+
+
+def s2_interval():
+    return su("select interval_months from public.compliance_items where team_id = %s and obligation = 'maintenance'", [ST])
+
+
+act(SO, "select public.set_workflow_interval(%s, 'maintenance', null, 6)", [ST])
+check("E6j (S2): the owner sets the team's PM interval, and the site gets its check", s2_interval() == [(6,)])
+check("E6j (S2): the admin here holds no seat", worker(SA, ST) is False and one(SA, "select public.is_team_admin(%s)", [ST]) is True)
+try:
+    act(SA, "select public.set_workflow_interval(%s, 'maintenance', null, 12)", [ST])
+    got = s2_interval()
+except psycopg.Error as e:
+    got = f"{e.sqlstate}: {str(e).splitlines()[0]}"
+check("E6j (S2): an admin without a seat changes it, as they can the test lists", got == [(12,)], str(got))
+try:
+    act(SA, "select public.set_workflow_interval(%s, 'maintenance', %s, 3)", [ST, SC])
+    got = s2_interval()
+except psycopg.Error as e:
+    got = f"{e.sqlstate}: {str(e).splitlines()[0]}"
+check("E6j (S2): …and a client's own", got == [(3,)], str(got))
+refused("E6j (S2): a plain member without a seat still can't (owners and admins only)", SM,
+        "select public.set_workflow_interval(%s, 'maintenance', null, 9)", [ST], contains="owner or admin")
+act(SA, "update public.compliance_items set last_done_on = current_date where team_id = %s", [ST])
+check("E6j (S2): the admin without a seat still can't change a check itself",
+      su("select last_done_on from public.compliance_items where team_id = %s", [ST]) == [(None,)])
+S2_TOK = su("select reminder_token from public.compliance_items where team_id = %s", [ST])[0][0]
+try:
+    with db.transaction():
+        db.execute("select set_config('request.jwt.claim.sub', %s, true)", [str(SA)])
+        db.execute("set local role authenticated")
+        db.execute("select public.set_workflow_interval(%s, 'maintenance', null, 12)", [ST])
+        db.execute("select * from public.reminder_opt_out(%s)", [S2_TOK])
+    check("E6j (S2): …and the mark ends with the call: a later write in the same transaction is checked", False,
+          "the later write went through")
+except psycopg.Error as e:
+    check("E6j (S2): …and the mark ends with the call: a later write in the same transaction is checked",
+          e.sqlstate == "PT403", f"{e.sqlstate}: {str(e).splitlines()[0]}")
+
 # Re-run: since-when kept, not reset.
 fs_before = su("select free_since from public.subscriptions where team_id = %s", [GF])[0][0]
 os_before = su("select owner_since from public.team_members where team_id = %s and role = 'owner'", [GX])[0][0]
@@ -3887,6 +3946,40 @@ check("E6g: 0021 re-runs, keeping when teams became Free and when owners became 
       and verification("0021_free_teams_and_custom_list.sql")["trades_set"])
 check("E6g: …and the handed-over team still has none", g_ent(G4, GX)["visit_limit"] == 0)
 check("E6j: …and the people's counts are kept", owner_count(J1, "electrical") == 2 and owner_count(J3, "av") == 2)
+
+# ── E6j (S3): an older file re-run by itself, then every one after it ────────
+print("\n— Step E6j: an older file re-run by itself, then the ones after it")
+
+
+def invite_overloads():
+    return sorted(r[0] for r in su("""select oid::regprocedure::text from pg_proc
+                                         where proname = 'create_invite' and pronamespace = 'public'::regnamespace"""))
+
+
+def seat_trigger():
+    return su("select pg_get_triggerdef(oid) from pg_trigger where tgname = 'team_members_gate_seats'")[0][0]
+
+
+def fn_def(signature):
+    return su("select pg_get_functiondef(%s::regprocedure)", [signature])[0][0]
+
+
+run_file(NEW / "0006_editions.sql")
+refused("E6j (S3): 0006 re-run by itself: a two-argument invitation no longer resolves (two overloads)", WO,
+        "select public.create_invite(%s, 'e6j-s3@observers.test')", [W2], sqlstate="42725")
+check("E6j (S3): …the seat gate no longer watches seats, and a pause no longer ends Pro",
+      "has_seat" not in seat_trigger() and "paused_until" not in fn_def("public.team_is_pro(uuid)"))
+for f in EDITIONS[1:]:
+    run_file(NEW / f)
+check("E6j (S3): every file after it, re-run in order, brings this phase's rules back",
+      invite_overloads() == ["create_invite(uuid,text,text,boolean)"]
+      and "has_seat" in seat_trigger() and "paused_until" in fn_def("public.team_is_pro(uuid)")
+      and "Custom lists come with Pro" in fn_def("public.gate_visit_pack()")
+      and "owner_usage" in fn_def("public.count_inspection(uuid)")
+      and "pemcora.interval_write" in fn_def("public.set_workflow_interval(uuid,text,uuid,integer)")
+      and verification("0020_observers.sql")["tokens_hidden"], str(invite_overloads()))
+check("E6j (S3): …and a two-argument invitation works again",
+      one(WO, "select token from public.create_invite(%s, 'e6j-s3@observers.test')", [W2]) is not None)
 
 print(f"\n{passes} passed, {failures} failed")
 sys.exit(1 if failures else 0)

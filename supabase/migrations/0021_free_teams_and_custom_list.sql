@@ -37,6 +37,9 @@
 --   team's own allowance on either count. The team that was Free first still
 --   decides which team may use it.
 --
+--   Every pack but core must have a trade (E6j, S1), so a state pack added
+--   later can't fall outside this by mistake.
+--
 -- Custom List on Pro. The core pack's Custom List needs Pro once limits are on:
 -- a new custom visit on Free is refused (PT402, hint upgrade). Custom visits
 -- already there stay readable, and an open one can still be finished (2.2).
@@ -53,6 +56,30 @@ alter table public.packs add column if not exists trade text;
 update public.packs set trade = 'av'         where id = 'av' and trade is distinct from 'av';
 update public.packs set trade = 'electrical' where id in ('vic_rental', 'qld_electrical', 'electrical_general')
                                               and trade is distinct from 'electrical';
+
+-- Every pack but core has one (E6j, from the E6i re-check's S1). A team's
+-- trade is its starter pack's, so a state pack added later (G2) without one
+-- would be outside this rule altogether: adding it that way is refused, so
+-- add it with its trade in the same insert. A trigger after the row is
+-- written, not a check constraint: 0006's re-run upserts its packs without a
+-- trade, and a constraint is tested on that proposed row before the conflict
+-- turns it into an update that keeps the trade.
+alter table public.packs drop constraint if exists packs_trade_set;
+
+create or replace function public.keep_pack_trade()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  if new.id <> 'core' and new.trade is null then
+    raise exception 'The pack "%" needs a trade (av, electrical): a team''s trade is its starter pack''s, and one Free team per trade counts by it', new.id
+      using errcode = 'check_violation';
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists packs_keep_trade on public.packs;
+create trigger packs_keep_trade after insert or update on public.packs
+  for each row execute function public.keep_pack_trade();
 
 -- ── Since when ───────────────────────────────────────────────────────────────
 --
@@ -527,6 +554,7 @@ revoke execute on function public.owns_free_team_in(uuid, text, uuid) from publi
 revoke execute on function public._one_free_team(text)          from public, anon, authenticated, service_role;
 revoke execute on function public.keep_free_since()             from public, anon, authenticated, service_role;
 revoke execute on function public.keep_owner_since()            from public, anon, authenticated, service_role;
+revoke execute on function public.keep_pack_trade()             from public, anon, authenticated, service_role;
 
 notify pgrst, 'reload schema';
 
@@ -538,7 +566,9 @@ notify pgrst, 'reload schema';
 
 select
   not exists (select 1 from public.packs where id <> 'core' and trade is null)
-    and (select trade from public.packs where id = 'core') is null              as trades_set,
+    and (select trade from public.packs where id = 'core') is null
+    and exists (select 1 from pg_trigger where tgname = 'packs_keep_trade' and not tgisinternal)
+                                                                                 as trades_set,
   not exists (select 1 from public.subscriptions where plan = 'free' and free_since is null)
     and exists (select 1 from pg_trigger where tgname = 'subscriptions_keep_free_since' and not tgisinternal)
                                                                                  as free_since_kept,

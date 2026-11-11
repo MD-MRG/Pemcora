@@ -145,6 +145,9 @@ export async function checkSettings(stripe) {
   }
 
   lines.push('? Retries (Billing → Revenue recovery → Retries) can’t be read through the API: check them by eye (stripe.md step 5).')
+  // A seat or pack added later is refused if its payment fails at once (E6d);
+  // a direct debit fails days later, after it's been added (E6j, T1).
+  lines.push('? Payment methods (Settings → Payments → Payment methods): only Cards on, BECS Direct Debit off. Check by eye (stripe.md step 1).')
   return { ok, lines }
 }
 

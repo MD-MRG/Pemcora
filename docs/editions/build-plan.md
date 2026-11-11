@@ -2533,12 +2533,16 @@ It found:
 | R2 | Low | hand a used team to a second account, and the owner's next Free team had one | E6j |
 | R3 | Low | a full Pro team's join code, used, left and used again, emailed every owner and admin each time | E6j |
 | R4 | Low | an observer could read a check's reminder token and switch the client's reminders off for good | E6j |
-| S1 | hardening | a pack added later without a trade wouldn't be counted by D11 | open |
-| S2 | functional | an admin without a seat can't change how often checks are due | open |
-| S3 | docs | re-running 0005, 0006 or 0008 alone undoes E6c, E6e and E6g | open |
-| T1 | test mode | a payment method that settles later could let an addition through before it's paid | open |
+| S1 | hardening | a pack added later without a trade wouldn't be counted by D11 | E6j |
+| S2 | functional | an admin without a seat can't change how often checks are due | E6j |
+| S3 | docs | re-running 0005, 0006 or 0008 alone undoes E6c, E6e and E6g | E6j |
+| T1 | test mode | a payment method that settles later could let an addition through before it's paid | E6j |
 
-> **M.D.'s note (11 November):** R1–R4: fix as recommended. S1, S2, S3 and T1: advice first.
+> **M.D.'s note (11 November):** R1–R4: fix as recommended. Then, after the advice: S1, S2, S3
+> and T1 as recommended too. A pack must have a trade. How often checks are due stays with the
+> role, so an owner or admin without a seat can change it. Write down that re-running an older
+> migration means running every later one again, and test it. Only cards in Stripe's payment
+> methods, checked in `stripe.md`.
 
 The review and its probe scripts are in the session notes, outside the repo. M.D.'s test-mode run
 and the switch (E6i's last two points) wait for E6j.
@@ -2549,6 +2553,12 @@ and the switch (E6i's last two points) wait for E6j.
   that isn't deleted with a team. Refuse past the team's own allowance on either count.
 - R3: the `joined_as_observer` notice once a day per person.
 - R4: signed-in users can't read `compliance_items.reminder_token`.
+- S1: every pack but core must have a trade.
+- S2: `set_workflow_interval()` (owners and admins) works without a seat.
+- S3: the headers and `stripe.md` say to run every later migration again after re-running an
+  older one alone, and the SQL suite proves it.
+- T1: `stripe.md` has only cards switched on in Stripe's payment methods, and
+  `stripe-setup --check` reminds you to check it.
 - SQL tests for each, broken on purpose in turn.
 - How E6j came out (0020 and 0021 changed in place, still unapplied):
   - R1, R2 (0021): `owner_usage` counts each inspection that a team not on Pro starts on its
@@ -2571,6 +2581,28 @@ and the switch (E6i's last two points) wait for E6j.
     checks report rather than stop the suite). The re-check's probes, run again, find R1–R4
     closed: one free inspection a month per person in a trade however teams are deleted or
     handed over, one notice for any number of joins in a day, and no token for anyone signed in.
+  - S1 (0021): a trigger after the row is written, `packs_keep_trade`, refuses a pack other than
+    core without a trade, so a G2 pack is added with its trade in the same insert. Not a check
+    constraint: Postgres tests one on the row an upsert proposes, before the conflict makes it an
+    update, and 0006's re-run upserts its packs without a trade. 0021's `trades_set` includes it.
+  - S2 (0020): 0020 takes over 0007's `set_workflow_interval()` unchanged but for a mark it sets
+    on its own writes for as long as it runs. The seat trigger lets those writes to
+    `compliance_items` through for the team's owners and admins. An admin without a seat now sets
+    the team's interval and a client's. A member without a seat still can't, and nobody without
+    a seat can change a check directly. The mark ends with the call, so a later write in the same
+    transaction is checked (tested). In the app, the team's interval is in Settings; a client's
+    own is on the client's page, which people without a seat don't open.
+  - S3: 0015's, 0018's and 0020's headers, and `stripe.md` step 8, say that re-running any
+    migration by itself means running every later one again, in order, up to 0021. The SQL suite
+    now re-runs 0006 alone and shows the damage: two `create_invite` overloads, so a two-argument
+    invitation doesn't resolve; a seat gate that doesn't watch seats; Pro not ended by a pause.
+    Then it runs 0007–0021 again and shows everything back.
+  - T1: `stripe.md` step 1 turns off every payment method that settles later (BECS Direct Debit
+    above all), since Checkout and the portal offer whatever is on; test 10 checks it.
+    `stripe-setup --check` prints a `?` line for it, as for retries, rather than reading the
+    setting itself.
+  - SQL suite 840 (13 more); stripe-setup 39. Breaks: the trade trigger left out, intervals still
+    needing a seat, the mark left on after the call, and the `?` line dropped. All caught.
 
 ### Phase F — Reminders (M.D.'s note in 2.8)
 

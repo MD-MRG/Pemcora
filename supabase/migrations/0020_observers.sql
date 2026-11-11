@@ -65,9 +65,17 @@
 --   doesn't allow. Nothing in the app reads it; the reminder email (Phase F)
 --   takes it on the server.
 --
+--   How often checks are due stays with the role (S2): an owner or admin
+--   without a seat can change it, as they can the test lists.
+--   set_workflow_interval() (0007's) marks its own writes for the seat check.
+--
 -- Safe to re-run. Applied by M.D. in the Supabase SQL editor, after 0019.
--- Re-running 0007 grants the whole of compliance_items again: run this file
--- (and 0021) again after it.
+--
+-- It replaces functions from 0005, 0006, 0007 and 0008 (the seat gates,
+-- invitations, joining, the members lists, team_entitlements(),
+-- set_workflow_interval()) and takes back a column 0007 grants. Re-running any
+-- earlier file by itself puts its own version back: if you ever do, run every
+-- file after it again too, in order, up to 0021.
 
 -- ── Seats ────────────────────────────────────────────────────────────────────
 alter table public.team_members add column if not exists has_seat  boolean not null default true;
@@ -167,6 +175,14 @@ begin
     return case when tg_op = 'DELETE' then old else new end;
   end if;
   v_team := (to_jsonb(case when tg_op = 'DELETE' then old else new end) ->> tg_argv[0])::uuid;
+  -- How often a check is due is a setting, which stays with the role (2.7):
+  -- set_workflow_interval(), owners and admins only, marks its own writes to
+  -- the team's checks for as long as it runs (E6j, S2). Nothing else sets it.
+  if tg_table_name = 'compliance_items' and tg_op <> 'DELETE'
+     and coalesce(current_setting('pemcora.interval_write', true), '') = 'on'
+     and public.is_team_admin(v_team) then
+    return new;
+  end if;
   if v_team is not null and public.is_team_member(v_team) and not public.is_team_worker(v_team) then
     raise exception 'You''re an observer in this team: you can see its work but not change it. Ask the owner for a seat.'
       using errcode = 'PT403', hint = 'observer';
@@ -220,6 +236,116 @@ begin
   revoke select (reminder_token) on table public.compliance_items from authenticated;
   execute format('grant select (%s) on table public.compliance_items to authenticated', v_cols);
 end $$;
+
+-- ── How often checks are due: a setting, with the role (E6j, S2) ─────────────
+--
+-- 0007's set_workflow_interval(), owners and admins only, with one change: it
+-- marks its own writes to the team's checks, for as long as it runs, so the
+-- seat check lets an owner or admin without a seat change the interval (an
+-- owner who gave the Free team's one seat to their technician, say).
+-- Anything else they write to a check still needs a seat.
+create or replace function public.set_workflow_interval(
+  p_team_id     uuid,
+  p_workflow_id text,
+  p_client_id   uuid,
+  p_months      int
+)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_label      text;
+  v_fixed      boolean;
+  v_loc        record;
+  v_interval   int;
+  v_last_day   date;
+  v_last_visit uuid;
+begin
+  if not public.is_team_admin(p_team_id) then
+    raise exception 'Only an owner or admin can set how often a check is done';
+  end if;
+
+  select w.label, w.interval_fixed into v_label, v_fixed
+    from public.workflows w where w.id = p_workflow_id;
+  if v_label is null then
+    raise exception 'There is no workflow called "%"', p_workflow_id;
+  end if;
+  if v_fixed then
+    raise exception 'How often the % is done is set by law, so it cannot be changed', lower(v_label);
+  end if;
+  if p_client_id is not null
+     and not exists (select 1 from public.clients c where c.id = p_client_id and c.team_id = p_team_id) then
+    raise exception 'That client is not in this team';
+  end if;
+  if p_months is not null and p_months not between 1 and 120 then
+    raise exception 'An interval is between 1 and 120 months';
+  end if;
+
+  -- The mark gate_worker_write() honours, for this function's own writes only.
+  perform set_config('pemcora.interval_write', 'on', true);
+
+  if p_months is null then
+    delete from public.workflow_intervals
+     where team_id = p_team_id and workflow_id = p_workflow_id
+       and client_id is not distinct from p_client_id;
+  elsif p_client_id is null then
+    insert into public.workflow_intervals (team_id, workflow_id, client_id, interval_months)
+      values (p_team_id, p_workflow_id, null, p_months)
+      on conflict (team_id, workflow_id) where client_id is null
+      do update set interval_months = excluded.interval_months;
+  else
+    insert into public.workflow_intervals (team_id, workflow_id, client_id, interval_months)
+      values (p_team_id, p_workflow_id, p_client_id, p_months)
+      on conflict (team_id, workflow_id, client_id) where client_id is not null
+      do update set interval_months = excluded.interval_months;
+  end if;
+
+  for v_loc in
+    select l.id from public.locations l
+     where l.team_id = p_team_id and (p_client_id is null or l.client_id = p_client_id)
+  loop
+    v_interval := public.effective_interval(p_team_id, p_workflow_id, v_loc.id);
+
+    if v_interval is null then
+      update public.compliance_items
+         set active = false
+       where location_id = v_loc.id and obligation = p_workflow_id and active;
+      continue;
+    end if;
+
+    select v.id, public.local_day(v.completed_at) into v_last_visit, v_last_day
+      from public.visits v
+     where v.location_id = v_loc.id and v.team_id = p_team_id
+       and v.kind = p_workflow_id and v.completed_at is not null
+     order by v.completed_at desc
+     limit 1;
+
+    insert into public.compliance_items
+      (team_id, location_id, obligation, label, satisfied_by, interval_months)
+    values (p_team_id, v_loc.id, p_workflow_id, v_label, p_workflow_id, v_interval)
+    on conflict (location_id, obligation) do nothing;
+
+    -- greatest() skips NULLs: a later date already on the item (entered by
+    -- hand, say) is kept rather than pulled back to the last visit.
+    update public.compliance_items c
+       set interval_months  = v_interval,
+           satisfied_by     = p_workflow_id,
+           active           = true,
+           last_done_on     = greatest(c.last_done_on, v_last_day),
+           last_visit_id    = case when v_last_day is not null
+                                    and (c.last_done_on is null or v_last_day >= c.last_done_on)
+                                   then v_last_visit else c.last_visit_id end,
+           next_due_on      = (greatest(c.last_done_on, v_last_day)
+                               + make_interval(months => v_interval))::date,
+           last_reminded_at = case when (greatest(c.last_done_on, v_last_day)
+                                         + make_interval(months => v_interval))::date
+                                        is distinct from c.next_due_on
+                                   then null else c.last_reminded_at end
+     where c.location_id = v_loc.id and c.obligation = p_workflow_id;
+  end loop;
+
+  -- Off again, so nothing later in the same transaction is let through.
+  perform set_config('pemcora.interval_write', '', true);
+end;
+$$;
 
 -- ── Joining: a seat, or on Pro an observer ───────────────────────────────────
 --
@@ -746,6 +872,8 @@ revoke execute on function public.accept_invite(uuid)           from public, ano
 grant  execute on function public.accept_invite(uuid)           to authenticated;
 revoke execute on function public.join_team(text)               from public, anon;
 grant  execute on function public.join_team(text)               to authenticated;
+revoke execute on function public.set_workflow_interval(uuid, text, uuid, int) from public, anon;
+grant  execute on function public.set_workflow_interval(uuid, text, uuid, int) to authenticated;
 
 revoke execute on function public.gate_worker_write()           from public, anon, authenticated, service_role;
 revoke execute on function public.gate_team_seats()             from public, anon, authenticated, service_role;

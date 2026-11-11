@@ -104,6 +104,8 @@ const PRO = { pro_seat_monthly: { ...GOOD, product: 'prod_pro' } }
 f = fakeStripe({ prices: PRO, portal: PORTAL, hooks: [HOOK] })
 r = await L.checkSettings(f.stripe)
 log('everything set by hand: all ticked, and retries left to check by eye', r.ok && r.lines.filter(l => l.startsWith('✓')).length === 4 && r.lines.some(l => /Retries/.test(l)))
+log('…and payment methods too: cards only, no direct debit (E6j, T1)',
+  r.lines.some(l => l.startsWith('?') && /Payment methods/.test(l) && /Cards/.test(l) && /BECS Direct Debit off/.test(l)))
 log('…without making anything', !f.calls.some(c => c.form))
 
 const broken = async (opts, pattern, what) => {
