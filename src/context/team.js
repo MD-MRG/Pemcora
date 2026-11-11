@@ -1,5 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from 'react'
-import { currentEntitlements, roomTypesFor, subscribeEntitlements } from '../lib/entitlements.js'
+import { canWork, currentEntitlements, roomTypesFor, subscribeEntitlements } from '../lib/entitlements.js'
 import { useAuth } from './auth.js'
 
 // Split from TeamProvider for the reason given in auth.js — a module that
@@ -29,6 +29,9 @@ export function useCanManage() {
 
 /** The team's plan and packs, or null while they aren't known. See entitlements.js. */
 export const useEntitlements = () => useSyncExternalStore(subscribeEntitlements, currentEntitlements)
+
+/** May this person do field work here: hold a seat (E6f)? Yes when not known. */
+export const useCanWork = () => canWork(useEntitlements())
 
 /** The types this team's rooms can be given; none for a team whose packs have none. */
 export const useRoomTypes = () => roomTypesFor(useEntitlements())

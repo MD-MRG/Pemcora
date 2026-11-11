@@ -4,6 +4,8 @@
 //             wrong with the work: stop this push, keep everything on the device
 //             and try the whole push again later.
 //   upgrade   the plan refuses it (HTTP 402, hint 'upgrade', see build plan 2.11).
+//   observer  this person holds no seat in the team, so reads only (HTTP 403, hint
+//             'observer', E6e). Kept on the device until they're given one.
 //   date      a date the database won't take: more than 7 days back, or a device
 //             clock running fast.
 //   gone      a row it depends on has been deleted, on another device say.
@@ -42,6 +44,7 @@ export function classifySaveError(e) {
 
   if (POSTGREST_RETRY.test(code) || SQLSTATE_RETRY.test(code)) return 'network'
   if (code === 'PT402' || e?.hint === 'upgrade') return 'upgrade'
+  if (code === 'PT403' || e?.hint === 'observer') return 'observer'
   if (e?.hint === 'visit_date') return 'date'
   if (code === '23505') return 'conflict'
   return 'other'

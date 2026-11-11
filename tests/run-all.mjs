@@ -66,6 +66,7 @@ const SUITES = [
   'notify-admins',
   'notices',
   'visit-site',
+  'observers',
 ]
 
 // Fail fast and clearly. Without this, every suite times out one after another

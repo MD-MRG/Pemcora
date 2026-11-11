@@ -3,6 +3,8 @@ import Field from '../components/Field.jsx'
 import Notice from '../components/Notice.jsx'
 import FloorsEditor from '../components/FloorsEditor.jsx'
 import { useClientDraft } from '../lib/useClientDraft.js'
+import { useCanWork } from '../context/team.js'
+import { OBSERVER_LINE } from '../lib/entitlements.js'
 
 const ADDRESS_LABELS = [
   ['name', 'Name'],
@@ -156,6 +158,16 @@ export default function NewClient() {
   const navigate = useNavigate()
   const draft = useClientDraft()
   const { details, floors, saved, notice, lastAdded, canSave, totals, saveState } = draft
+  const canWork = useCanWork()
+
+  // An observer (E6f) adds nothing; the database would refuse it anyway.
+  if (!canWork) {
+    return (
+      <div className="p-4 sm:p-6">
+        <Notice title={OBSERVER_LINE} />
+      </div>
+    )
+  }
 
   if (!saved) {
     return (

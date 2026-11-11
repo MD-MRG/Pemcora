@@ -2381,6 +2381,32 @@ run the test-mode checks again.
 - New notices (`joined_as_observer`, `seats_reduced`) on the Teams page and in
   `notify-admins`' emails; a Paused banner (S1).
 - Browser tests for each, and the Node tests for the new emails.
+- In two parts: E6f-a the read-only mode, E6f-b the seats on the Teams and Settings pages,
+  the notices and emails, and the Paused banner.
+- How E6f-a came out:
+  - 0020 (still unapplied) replaces `team_entitlements()` with four more fields:
+    `has_seat`, `worker` (as `is_team_worker()` says), `seats_held`, and `paused_until`.
+    `api.getEntitlements()` reads them; a database without them means a seat and able to
+    work, as everyone was.
+  - `canWork(e)` and `useCanWork()`: false only when the database says so. An observer sees
+    "You're an observer in this team: you can see its work, but not change it. Ask the owner
+    for a seat." above every page.
+  - The menu drops New Client and Edit Client; reached by address they show the same line.
+    Home doesn't offer "Add a client".
+  - A visit's page: nothing to start or add; an open visit shows its progress and "View
+    progress", with no Finish, Export, Send, Reopen or technician box. Rooms and the
+    whole-site step open read-only, saying why. Equipment is listed, not editable. Report
+    records can't be deleted (that's a write too).
+  - A refusal with `PT403`, hint `observer`, is its own kind (`saveErrors.js`): a visit an
+    observer's device started anyway is kept "Not saved", saying it saves once the owner
+    gives a seat, and is tried again on each load; never the upgrade sheet.
+  - Not done: the landlord pages (Properties, Own checks) offer their forms as before, and
+    the database refuses with the observer's words. `OwnChecks.jsx` has another session's
+    change in progress, so it's left alone.
+  - `tests/observers.mjs` (in `npm test`), 42 checks; the stand-in database refuses an
+    observer's start. 20 breaks made on purpose, all caught (three after tighter tests: the
+    room note's words, Delete on a report record, the line's tone). `npm test` 2169 with the
+    one suite that timed out under load passing alone; SQL suite 760.
 
 ##### E6g. One Free team per trade, and Custom List on Pro (0021)
 

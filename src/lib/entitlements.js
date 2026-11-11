@@ -75,6 +75,17 @@ export function closeEntitlements() {
 
 export const isProvider = e => !e || e.accountType === 'provider'
 
+/**
+ * May this person do field work in the team (E6f; 2.7)? An observer (no seat, or a
+ * seat past the plan's number) reads only. Not knowing means yes, as everywhere
+ * here: the database has the last word.
+ */
+export const canWork = e => !e || e.worker !== false
+
+/** The line an observer sees above every page. */
+export const OBSERVER_LINE =
+  "You're an observer in this team: you can see its work, but not change it. Ask the owner for a seat."
+
 export const holdsPack = (e, packId) => !e || packId === 'core' || e.packs.includes(packId)
 
 /**
@@ -170,6 +181,7 @@ export function planBanners(e, now = new Date()) {
   if (!e) return []
   const ahead = iso => !!iso && new Date(iso) > now
   const banners = []
+  if (!canWork(e)) banners.push({ kind: 'observer', title: OBSERVER_LINE })
   if (ahead(e.pastDueUntil)) {
     banners.push({
       kind: 'past-due',

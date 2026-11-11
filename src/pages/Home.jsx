@@ -4,6 +4,7 @@ import { discardHeldVisit, listClients } from '../lib/clientStore.js'
 import { stats, openWork, attention } from '../lib/home.js'
 import { heldCount, heldVisits, subscribe } from '../lib/cache.js'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
+import { useCanWork } from '../context/team.js'
 
 // Home answers three questions in the order a technician asks them:
 //   1. what was I doing?          → open visits, with a way straight back in
@@ -151,6 +152,7 @@ const Quiet = ({ children }) => <p className="text-ink-soft px-4 py-5 text-[13.5
 /* ── Page ─────────────────────────────────────────────────────────────────── */
 export default function Home() {
   const navigate = useNavigate()
+  const canWork = useCanWork()
   const clients = useMemo(() => listClients(), [])
 
   // A save in the background can refuse a visit while this page is open.
@@ -186,12 +188,14 @@ export default function Home() {
             this device from an earlier version? Settings can import it.
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
-            <Link
-              to="/new-client"
-              className="bg-navy inline-flex min-h-[46px] items-center rounded-lg px-5 text-[13.5px] font-semibold text-white hover:bg-[#24486e]"
-            >
-              Add a client
-            </Link>
+            {canWork && (
+              <Link
+                to="/new-client"
+                className="bg-navy inline-flex min-h-[46px] items-center rounded-lg px-5 text-[13.5px] font-semibold text-white hover:bg-[#24486e]"
+              >
+                Add a client
+              </Link>
+            )}
             <Link
               to="/settings"
               className="border-hair text-ink inline-flex min-h-[46px] items-center rounded-lg border px-5 text-[13.5px] font-semibold hover:bg-slate-50"

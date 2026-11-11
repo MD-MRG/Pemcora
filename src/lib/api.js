@@ -356,6 +356,12 @@ export async function getEntitlements(teamId) {
     isPro: !!data.is_pro,
     seatLimit: data.seat_limit ?? null,
     seatsUsed: Number(data.seats_used ?? 0),
+    // E6e/E6f: a seat to do field work. A database without 0020 says nothing, and
+    // nothing said means a seat, as every member had one before.
+    seatsHeld: Number(data.seats_held ?? data.seats_used ?? 0),
+    hasSeat: data.has_seat ?? true,
+    worker: data.worker ?? true,
+    pausedUntil: data.paused_until ?? null,
     visitLimit: data.visit_limit ?? null,
     visitsUsed: Number(data.visits_used ?? 0),
     packs: data.packs ?? ['core'],

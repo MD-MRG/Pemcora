@@ -14,7 +14,7 @@ import {
   IconAlarm,
 } from './components/icons.jsx'
 import { WORKFLOWS } from './data/packs/index.js'
-import { isProvider, usesPack } from './lib/entitlements.js'
+import { canWork, isProvider, usesPack } from './lib/entitlements.js'
 
 const TEAMS = {
   key: 'teams',
@@ -142,10 +142,13 @@ export const ALL_NAV = [...MAIN_NAV, ...RECEIVING_PAGES, ...FOOT_NAV]
 export const navByPath = path =>
   ALL_NAV.find(n => n.path === path) ?? ALL_NAV.find(n => n.path === '/')
 
+// What an observer (E6f) has no use for: pages that only make or change things.
+const WORK_ONLY = ['new-client', 'edit-client']
+
 /** The main navigation this team sees. Not knowing what it has hides nothing. */
 export const navFor = entitlements =>
   isProvider(entitlements)
-    ? MAIN_NAV.filter(item => usesPack(entitlements, item.pack))
+    ? MAIN_NAV.filter(item => usesPack(entitlements, item.pack) && (canWork(entitlements) || !WORK_ONLY.includes(item.key)))
     : RECEIVING_NAV
 
 /**

@@ -610,6 +610,48 @@ begin
 end;
 $$;
 
+-- ── What the app reads about the plan ────────────────────────────────────────
+--
+-- 0008's team_entitlements() with four more fields (E6f): whether the caller
+-- holds a seat and may do field work now, how many hold seats, and when a
+-- pause in Stripe ends Pro (E6c). seats_used stays the people in the team.
+create or replace function public.team_entitlements(p_team_id uuid)
+returns jsonb language sql security definer stable set search_path = public as $$
+  select case when not public.is_team_member(p_team_id) then null else jsonb_build_object(
+    'enforced',     public.limits_enforced(),
+    'account_type', (select t.account_type from public.teams t where t.id = p_team_id),
+    'plan',         coalesce((select s.plan from public.subscriptions s where s.team_id = p_team_id), 'free'),
+    'is_pro',       public.team_is_pro(p_team_id),
+    'seat_limit',   public.team_seat_limit(p_team_id),
+    'seats_used',   (select count(*) from public.team_members m where m.team_id = p_team_id),
+    'seats_held',   (select count(*) from public.team_members m where m.team_id = p_team_id and m.has_seat),
+    'has_seat',     coalesce((select m.has_seat from public.team_members m
+                               where m.team_id = p_team_id and m.user_id = auth.uid()), false),
+    'worker',       public.is_team_worker(p_team_id),
+    'visit_limit',  public.team_visit_limit(p_team_id),
+    'visits_used',  coalesce((
+                      select u.visits_started from public.team_usage u
+                       where u.team_id = p_team_id
+                         and u.period = date_trunc('month', public.local_day(now()))::date
+                    ), 0),
+    'packs',        '["core"]'::jsonb || coalesce((
+                      select jsonb_agg(p.pack_id order by p.pack_id)
+                        from public.team_packs p where p.team_id = p_team_id
+                    ), '[]'::jsonb),
+    'past_due_until', (select s.past_due_since + interval '7 days' from public.subscriptions s
+                        where s.team_id = p_team_id and s.status = 'past_due'),
+    'cancel_at',      (select s.cancel_at from public.subscriptions s where s.team_id = p_team_id),
+    'paused_until',   (select s.paused_until from public.subscriptions s where s.team_id = p_team_id),
+    'import_used',    (select t.import_used_at is not null from public.teams t where t.id = p_team_id),
+    'open_visits',    (select count(*) from public.visits v
+                        where v.team_id = p_team_id and v.completed_at is null),
+    'starter_pack',   (select p.pack_id from public.team_packs p
+                        where p.team_id = p_team_id and p.source = 'starter'),
+    'starter_in_use', coalesce((select public.pack_in_use(p.team_id, p.pack_id) from public.team_packs p
+                                 where p.team_id = p_team_id and p.source = 'starter'), false)
+  ) end;
+$$;
+
 -- ── The members list, with each one's seat ───────────────────────────────────
 drop function if exists public.team_members_list(uuid);
 create function public.team_members_list(p_team_id uuid)
@@ -630,6 +672,8 @@ revoke execute on function public.my_seat(uuid)                 from public, ano
 grant  execute on function public.my_seat(uuid)                 to authenticated;
 revoke execute on function public.set_member_seat(uuid, uuid, boolean) from public, anon;
 grant  execute on function public.set_member_seat(uuid, uuid, boolean) to authenticated;
+revoke execute on function public.team_entitlements(uuid)       from public, anon;
+grant  execute on function public.team_entitlements(uuid)       to authenticated;
 revoke execute on function public.team_members_list(uuid)       from public, anon;
 grant  execute on function public.team_members_list(uuid)       to authenticated;
 revoke execute on function public.create_invite(uuid, text, text, boolean) from public, anon;

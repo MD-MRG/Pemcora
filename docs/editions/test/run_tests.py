@@ -3405,6 +3405,14 @@ refused("E6e: a seat invitation to a full team is still refused (invite them as 
 check("E6e: my_seat says who's who",
       one(WB, "select public.my_seat(%s)", [WT]) == {"member": True, "has_seat": False, "worker": False}
       and one(WM, "select public.my_seat(%s)", [WT]) == {"member": True, "has_seat": True, "worker": True})
+ent_wb = one(WB, "select public.team_entitlements(%s)", [WT])
+ent_wm = one(WM, "select public.team_entitlements(%s)", [WT])
+check("E6f: the plan the app reads says who may work: the observer can't, the member can",
+      ent_wb["worker"] is False and ent_wb["has_seat"] is False and ent_wm["worker"] is True and ent_wm["has_seat"] is True,
+      json.dumps({k: ent_wb.get(k) for k in ("worker", "has_seat")}))
+check("E6f: …how many hold seats, beside how many are in the team", ent_wb["seats_held"] == 2 and ent_wb["seats_used"] == 3,
+      json.dumps({k: ent_wb.get(k) for k in ("seats_held", "seats_used")}))
+check("E6f: …and when a pause ends Pro (none here)", "paused_until" in ent_wb and ent_wb["paused_until"] is None)
 check("E6e: the members list says who holds a seat",
       {str(u): s for (u, s) in act(WO, "select user_id, has_seat from public.team_members_list(%s)", [WT])}
       == {str(WO): True, str(WM): True, str(WB): False})

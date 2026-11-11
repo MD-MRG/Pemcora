@@ -58,6 +58,8 @@ export default function PlanBanners() {
           <Cancelling key={banner.kind} title={banner.title} />
         ) : banner.kind === 'past-due' ? (
           <PastDue key={banner.kind} title={banner.title} />
+        ) : banner.kind === 'observer' ? (
+          <Notice key={banner.kind} title={banner.title} />
         ) : (
           <Notice key={banner.kind} blocked title={banner.title} />
         ),
