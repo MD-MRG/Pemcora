@@ -463,6 +463,16 @@ though nothing is sent there.
 node tests/notices.mjs
 ```
 
+`visit-site.mjs` is step E6, in Node with no dev server: a report shows the site as the visit was
+done at it (migration 0019). `siteAsVisited()` puts the visit's kept address over the site's
+current one and leaves the rest of the site alone; a visit with no copy yet (local mode, offline)
+uses the site as it is. The app reads `site` from the database, never sends it, and every report
+the visit page makes uses it (9 checks).
+
+```
+node tests/visit-site.mjs
+```
+
 `devices-e2e.mjs` is the live run for C5, like `offline-e2e.mjs`: not in `npm test`, and
 only run by M.D., with a test account, once 0010 is applied. It signs in four times, lists
 the logins, ends one from another and the rest at once, checks the ended ones can't renew

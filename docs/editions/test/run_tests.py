@@ -1,14 +1,14 @@
 """
-Proves 0006 to 0018 on a throwaway local Postgres with a Supabase stub.
+Proves 0006 to 0019 on a throwaway local Postgres with a Supabase stub.
 
 Applies 0001-0005 (the real files from the repo), creates a "legacy" team the way
-the app did, then applies 0006 to 0018 twice (re-run safety) and drives every
+the app did, then applies 0006 to 0019 twice (re-run safety) and drives every
 gate, policy and RPC as real signed-in roles — RLS on, no superuser shortcuts.
 
     PGHOST=localhost PGUSER=postgres python3 docs/editions/test/run_tests.py supabase/migrations
 
 All the files live in supabase/migrations. A second folder, if given, is where
-0006 to 0018 are read from instead (a copy with a fix being tried, say).
+0006 to 0019 are read from instead (a copy with a fix being tried, say).
 
 Connection details come from the usual libpq variables (PGHOST, PGPORT, PGUSER,
 PGPASSWORD). It drops and recreates a database called pemcora_editions_test and
@@ -31,7 +31,7 @@ EDITIONS = ("0006_editions.sql", "0007_compliance_and_reports.sql", "0008_signup
             "0010_signed_in_devices.sql", "0011_report_sending.sql",
             "0012_report_file_access.sql", "0013_received_reports.sql",
             "0014_certificates.sql", "0015_billing.sql", "0016_billing_notices.sql",
-            "0017_notice_emails.sql", "0018_retire_create_team.sql")
+            "0017_notice_emails.sql", "0018_retire_create_team.sql", "0019_visit_site.sql")
 STUB =Path(__file__).parent / "00_supabase_stub.sql"
 TEST_DB = "pemcora_editions_test"
 ADMIN = "dbname=postgres"
@@ -129,7 +129,7 @@ act(O, "insert into public.locations (id, client_id, team_id, address, suburb) v
     [L0, L0_CLIENT, T0])
 act(O, "insert into public.visits (team_id, location_id, kind, completed_at) values (%s, %s, 'maintenance', now())", [T0, L0])
 
-# ── 0006 to 0018, twice ────────────────────────────────────────────────────
+# ── 0006 to 0019, twice ────────────────────────────────────────────────────
 for attempt in (1, 2):
     for f in EDITIONS:
         try:
@@ -3005,6 +3005,103 @@ refused("E6: re-run with the default grants back, still nobody signed out can ma
 check("E6: 0018 re-runs, changing nothing",
       verification("0018_retire_create_team.sql")["create_team_retired"]
       and su("select pack_id from public.team_packs where team_id = %s", [E6_T]) == [("vic_rental",)])
+
+# ── E6: a visit keeps the site it was done at (0019) ────────────────────────
+# M.D.'s re-use test: a Free team with its inspection used renamed a site and
+# sent last month's visit there as a report for the new address. Limits are on.
+E6S_SEND = "select site, completed_on from public.send_report(%s, %s, '{}'::jsonb)"
+
+
+def e6s_site(visit):
+    return su("select site from public.visits where id = %s", [visit])[0][0]
+
+
+def e6s_rename(uid, loc, address, suburb="Fitzroy"):
+    act(uid, "update public.locations set address = %s, suburb = %s where id = %s", [address, suburb, loc])
+
+
+def e6s_history(visit, days):
+    """Finished `days` ago, as history (triggers off)."""
+    su_raw("""update public.visits set started_at = now() - make_interval(days => %s), completed_at = now() - make_interval(days => %s),
+                     first_completed_at = now() - make_interval(days => %s), completion_recorded_at = now() - make_interval(days => %s)
+               where id = %s""", [days, days, days, days, visit])
+
+
+E6S_U, E6S_T = e3_team("Site Sparks")
+_, E6S_L1 = add_site(E6S_U, E6S_T, "Old House")
+_, E6S_L2 = add_site(E6S_U, E6S_T, "Other House")
+E6S_V = start_visit(E6S_U, E6S_T, E6S_L1, "vic_smoke_alarm")
+OLD_SITE = {"address": "Old House St", "suburb": "Richmond", "city": "", "state": "", "postcode": ""}
+check("E6: a visit keeps the site it starts at", e6s_site(E6S_V) == OLD_SITE, str(e6s_site(E6S_V)))
+e6s_rename(E6S_U, E6S_L1, "Old House St", "Richmond North")
+check("E6: …and follows a fix to the site while it hasn't been finished",
+      e6s_site(E6S_V)["suburb"] == "Richmond North")
+e6s_rename(E6S_U, E6S_L1, "Old House St", "Richmond")
+refused("E6: nobody signed in can change a visit's site", E6S_U,
+        "update public.visits set site = '{\"address\": \"99 Brand New St\"}'::jsonb where id = %s", [E6S_V], sqlstate="23514")
+check("E6: …though sending the same one back (an upsert) is fine",
+      act(E6S_U, "update public.visits set site = site, technician = 'Sam' where id = %s returning technician", [E6S_V]) == [("Sam",)])
+E6S_FAKE = uuid.uuid4()
+su_raw("delete from public.team_usage where team_id = %s", [E6S_T])
+act(E6S_U, """insert into public.visits (id, team_id, location_id, kind, site)
+              values (%s, %s, %s, 'vic_electrical_safety', '{"address": "Somewhere Else"}'::jsonb)""", [E6S_FAKE, E6S_T, E6S_L2])
+check("E6: a new visit's site is the database's copy, whatever the app sends",
+      e6s_site(E6S_FAKE)["address"] == "Other House St", str(e6s_site(E6S_FAKE)))
+su_raw("delete from public.visits where id = %s", [E6S_FAKE])
+
+# The re-use test itself: last month's visit, this month's inspection used.
+act(E6S_U, "update public.visits set completed_at = now() where id = %s", [E6S_V])
+e6s_history(E6S_V, 40)
+su_raw("delete from public.team_usage where team_id = %s", [E6S_T])
+start_visit(E6S_U, E6S_T, E6S_L2, "vic_smoke_alarm", completed=True)
+refused("E6: (the Free team has used this month's inspection)", E6S_U,
+        "insert into public.visits (team_id, location_id, kind) values (%s, %s, 'vic_smoke_alarm')", [E6S_T, E6S_L1], sqlstate="PT402")
+e6s_rename(E6S_U, E6S_L1, "99 Brand New St")
+check("E6: renaming the site leaves last month's visit at the old address", e6s_site(E6S_V) == OLD_SITE, str(e6s_site(E6S_V)))
+row = act(E6S_U, E6S_SEND, [E6S_V, "landlord-a@site.test"])[0]
+check("E6: …so a report sent from it is for the old address, not the new one",
+      row[0]["address"] == "Old House St" and row[0]["suburb"] == "Richmond", str(row))
+act(E6S_U, "update public.visits set completed_at = null where id = %s", [E6S_V])
+act(E6S_U, "update public.visits set completed_at = now() where id = %s", [E6S_V])
+row = act(E6S_U, E6S_SEND, [E6S_V, "landlord-b@site.test"])[0]
+check("E6: …and reopened, finished and sent again, still the old address, with its old date",
+      row[0]["address"] == "Old House St" and row[1] < date.today() - timedelta(days=30), str(row))
+check("E6: …while the renamed site itself is as it was edited",
+      su("select address from public.locations where id = %s", [E6S_L1])[0][0] == "99 Brand New St")
+
+# A typo noticed straight away can still be fixed, until a report goes out.
+_, E6S_L3 = add_site(E6S_U, E6S_T, "Typo House")
+su_raw("delete from public.team_usage where team_id = %s", [E6S_T])
+E6S_W = start_visit(E6S_U, E6S_T, E6S_L3, "vic_electrical_safety", completed=True)
+e6s_rename(E6S_U, E6S_L3, "Typo House Rd", "Richmond")
+check("E6: finished today, nothing sent: a fix to the site still reaches the visit", e6s_site(E6S_W)["address"] == "Typo House Rd")
+act(E6S_U, E6S_SEND, [E6S_W, "landlord-c@site.test"])
+e6s_rename(E6S_U, E6S_L3, "Somewhere Else Rd")
+check("E6: once a report has gone out, the visit keeps the address it went out with", e6s_site(E6S_W)["address"] == "Typo House Rd")
+
+_, E6S_L4 = add_site(E6S_U, E6S_T, "Export House")
+su_raw("delete from public.team_usage where team_id = %s", [E6S_T])
+E6S_X = start_visit(E6S_U, E6S_T, E6S_L4, "vic_electrical_safety", completed=True)
+act(E6S_U, "insert into public.visit_exports (team_id, visit_id, revision, filename) values (%s, %s, 1, 'a.pdf')", [E6S_T, E6S_X])
+e6s_rename(E6S_U, E6S_L4, "Elsewhere St")
+check("E6: …and so once it has been exported", e6s_site(E6S_X)["address"] == "Export House St")
+
+_, E6S_L5 = add_site(E6S_U, E6S_T, "Week House")
+su_raw("delete from public.team_usage where team_id = %s", [E6S_T])
+E6S_Y = start_visit(E6S_U, E6S_T, E6S_L5, "vic_electrical_safety", completed=True)
+e6s_history(E6S_Y, 8)
+e6s_rename(E6S_U, E6S_L5, "Later St")
+check("E6: …and so 7 days after it was finished, sent or not", e6s_site(E6S_Y)["address"] == "Week House St")
+
+# Every visit already there gets its site, once; a re-run keeps what's kept.
+su_raw("update public.visits set site = null where id = %s", [E6S_Y])
+run_file(NEW / "0019_visit_site.sql")
+v = verification("0019_visit_site.sql")
+check("E6: 0019's check: every visit has its site, kept, closed to members, copied to reports",
+      v["every_visit_has_site"] and v["kept_on_start"] and v["members_cannot_change"] and v["reports_copy_it"], str(v))
+check("E6: a visit without one gets the site as it is now", e6s_site(E6S_Y)["address"] == "Later St")
+check("E6: …and a re-run doesn't move one that's kept", e6s_site(E6S_V) == OLD_SITE and e6s_site(E6S_W)["address"] == "Typo House Rd")
+check("E6: no visit anywhere is left without its site", su("select count(*) from public.visits where site is null")[0][0] == 0)
 
 print(f"\n{passes} passed, {failures} failed")
 sys.exit(1 if failures else 0)

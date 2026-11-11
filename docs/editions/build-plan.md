@@ -2079,7 +2079,22 @@ starter pack. Built into `apply_billing()` with E1a (0015).
   there, finish it and send it: the report goes out for the new address, dated as the old
   visit, and nothing is counted. Reopening isn't needed: sending or exporting the finished
   visit after a rename does the same, since a report takes the site as it is now. So limiting
-  reopening on Free wouldn't close it by itself. Waiting on M.D.'s choice of fix.
+  reopening on Free wouldn't close it by itself.
+- M.D. chose (11 November): keep the site on the visit, on every plan. How it came out
+  (migration 0019):
+  - `visits.site` holds the address, suburb, city, state and postcode, copied by the database
+    when the visit starts, whatever the app sends. Every visit already there gets its site as
+    it is now, once.
+  - A visit follows edits to its site while it has never been finished, and for 7 days after
+    (the dates' window) until a report for it is sent or exported. After that it's fixed, so
+    reopening an old visit keeps its old address. Nobody signed in can change it directly.
+  - A sent report copies the visit's site (a trigger on `report_deliveries`, so `send_report()`
+    isn't copied again). The app reads `site` and the visit page's reports (spreadsheet, PDF,
+    sent) use it (`src/lib/visitSite.js`); local mode and a visit not yet synced use the site
+    as it is.
+  - The client's name isn't kept: a renamed client is still the same property.
+  - SQL suite: the re-use test now fails as it should (old address, old date), plus the typo
+    window and its limits. `tests/visit-site.mjs`, 9 checks.
 
 ### Phase F — Reminders (M.D.'s note in 2.8)
 

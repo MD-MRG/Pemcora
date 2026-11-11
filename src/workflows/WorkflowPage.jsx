@@ -42,6 +42,7 @@ import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import SignOffDialog from '../components/SignOffDialog.jsx'
 import { downloadReport } from '../lib/report.js'
 import { downloadPdf } from '../lib/pdfDownload.js'
+import { siteAsVisited } from '../lib/visitSite.js'
 import { canSendReports, sendReport } from '../lib/sendReport.js'
 import { SendDialog, SentNotice, SentReports } from './SendReport.jsx'
 import { isFail, MAIN, notesAwaitingTimeframe, sectionsForRoomType, siteFails, typeOf } from '../lib/testTypes.js'
@@ -397,7 +398,8 @@ function VisitLevel({ client, location, config, canManage, onBack, onOpenRoom, o
           ? nextRevision(visit) - 1
           : nextRevision(visit)
     const report = {
-      client, location, visit, rooms, revision, reportTitle: config.reportTitle,
+      // The address the visit was done at, not the site as it is now (0019).
+      client, location: siteAsVisited(location, visit), visit, rooms, revision, reportTitle: config.reportTitle,
       assets,
       settings: getSettings(),
     }

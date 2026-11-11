@@ -88,6 +88,7 @@ const treeVisit = v => ({
   startedAt: v.startedAt,
   completedAt: v.completedAt,
   firstCompletedAt: v.firstCompletedAt,
+  site: v.site ?? null,
   exportPreference: v.exportPreference,
   siteResults: v.siteResults ?? {},
   outcome: v.outcome ?? null,

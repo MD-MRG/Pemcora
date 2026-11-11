@@ -183,6 +183,10 @@ const visitFromRow = r => ({
   // Set once a visit has been completed. On an open visit, that makes it a
   // correction being made to an earlier inspection, not a new one.
   firstCompletedAt: r.first_completed_at ?? null,
+  // The site as it was when the visit was done (0019): the database copies it at
+  // the start and keeps it, so a report shows where the inspection happened even
+  // after the site is edited. Never sent back.
+  site: r.site ?? null,
   createdBy: r.created_by,
   exportPreference: r.export_preference ?? null,
   // The whole-site step: sections done once per visit, and those repeated for

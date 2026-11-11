@@ -1,9 +1,9 @@
-# SQL-level checks for 0006 to 0018
+# SQL-level checks for 0006 to 0019
 
 `run_tests.py` builds a throwaway database from the real `supabase/migrations/0001–0005`,
-makes a team the way the app used to, applies `0006` to `0018` twice (re-run
+makes a team the way the app used to, applies `0006` to `0019` twice (re-run
 safety), then drives every gate, policy and RPC as real signed-in roles with RLS on.
-641 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
+661 checks: grandfathering, the enforcement switch, packs, the monthly allowance,
 seats and invites, the column lock on `teams`, the re-check clock, photo gating,
 storage folders, and the whole report delivery → claim → auto-file loop. Then
 the build plan's Phase A rules: a second device joining an open visit, visit
@@ -95,7 +95,14 @@ code, its settings, the maker's preferences, the three template rows and the pac
 start a visit; an AV team gets AV because it chose it; a landlord gets no pack; the sign-up
 screen's six-argument call still works; a provider without a pack, an unknown account type, a
 signed-out caller or no one signed in are refused; a team made any other way gets its Free plan
-row and no pack; and 0018 re-runs changing nothing, closing sign-up to signed-out callers again with Supabase's default grant put back.
+row and no pack; and 0018 re-runs changing nothing, closing sign-up to signed-out callers again with Supabase's default grant put back. Then 0019,
+M.D.'s re-use test: a visit keeps the site it started at and follows a fix while unfinished;
+nobody signed in can change it (sending the same back is fine); the database's copy wins over
+the app's; a Free team with its inspection used renames a site and sends last month's visit, and
+the report is for the old address, as it is after reopening, finishing and sending again, with
+the old date; finished today with nothing sent, a fix still reaches the visit, but not once a
+report has gone out, once it has been exported, or 7 days after; and re-running fills a visit
+without a site, moves none that's kept, and leaves none without.
 
 `00_supabase_stub.sql` stands in for the parts of Supabase plain Postgres lacks:
 the `anon` / `authenticated` / `service_role` roles, `auth.users`, `auth.sessions` and

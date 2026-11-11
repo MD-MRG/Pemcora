@@ -65,6 +65,7 @@ const SUITES = [
   'stripe-setup',
   'notify-admins',
   'notices',
+  'visit-site',
 ]
 
 // Fail fast and clearly. Without this, every suite times out one after another

@@ -358,7 +358,7 @@ mistake.
 These secrets live only in Supabase. Never in `.env`, the app, the build, GitHub or the deploy
 workflow.
 
-### 8. Apply migrations 0015 to 0018
+### 8. Apply migrations 0015 to 0019
 
 One at a time, in order:
 
@@ -390,8 +390,14 @@ One at a time, in order:
 10. The last result should show `create_team_retired` true, `no_av_fallback` true,
     `signup_open` true, `enforced` false. Then sign up a test account in the app: the new team
     has the pack it picked, and nothing else.
+11. **New query** again. Paste the whole of `supabase/migrations/0019_visit_site.sql`, select
+    nothing, **Run**. Each visit now keeps the address it was done at, so renaming a site
+    can't turn an old visit into a report for somewhere else. Existing visits get their
+    site's address as it is now.
+12. The last result should show `every_visit_has_site` true, `kept_on_start` true,
+    `members_cannot_change` true, `reports_copy_it` true, `enforced` false.
 
-All four are safe to run again. None changes anything anyone sees: no team's plan moves until
+All five are safe to run again. None changes anything anyone sees: no team's plan moves until
 Stripe sends an event, and no reminder is added until a Pro team cancels or its card is
 declined.
 
