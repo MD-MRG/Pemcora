@@ -1,14 +1,14 @@
 """
-Proves 0006 to 0019 on a throwaway local Postgres with a Supabase stub.
+Proves 0006 to 0020 on a throwaway local Postgres with a Supabase stub.
 
 Applies 0001-0005 (the real files from the repo), creates a "legacy" team the way
-the app did, then applies 0006 to 0019 twice (re-run safety) and drives every
+the app did, then applies 0006 to 0020 twice (re-run safety) and drives every
 gate, policy and RPC as real signed-in roles — RLS on, no superuser shortcuts.
 
     PGHOST=localhost PGUSER=postgres python3 docs/editions/test/run_tests.py supabase/migrations
 
 All the files live in supabase/migrations. A second folder, if given, is where
-0006 to 0019 are read from instead (a copy with a fix being tried, say).
+0006 to 0020 are read from instead (a copy with a fix being tried, say).
 
 Connection details come from the usual libpq variables (PGHOST, PGPORT, PGUSER,
 PGPASSWORD). It drops and recreates a database called pemcora_editions_test and
@@ -31,7 +31,8 @@ EDITIONS = ("0006_editions.sql", "0007_compliance_and_reports.sql", "0008_signup
             "0010_signed_in_devices.sql", "0011_report_sending.sql",
             "0012_report_file_access.sql", "0013_received_reports.sql",
             "0014_certificates.sql", "0015_billing.sql", "0016_billing_notices.sql",
-            "0017_notice_emails.sql", "0018_retire_create_team.sql", "0019_visit_site.sql")
+            "0017_notice_emails.sql", "0018_retire_create_team.sql", "0019_visit_site.sql",
+            "0020_observers.sql")
 STUB =Path(__file__).parent / "00_supabase_stub.sql"
 TEST_DB = "pemcora_editions_test"
 ADMIN = "dbname=postgres"
@@ -129,7 +130,7 @@ act(O, "insert into public.locations (id, client_id, team_id, address, suburb) v
     [L0, L0_CLIENT, T0])
 act(O, "insert into public.visits (team_id, location_id, kind, completed_at) values (%s, %s, 'maintenance', now())", [T0, L0])
 
-# ── 0006 to 0019, twice ────────────────────────────────────────────────────
+# ── 0006 to 0020, twice ────────────────────────────────────────────────────
 for attempt in (1, 2):
     for f in EDITIONS:
         try:
@@ -600,16 +601,33 @@ check("someone joining with the team code takes the last seat",
       joined.get("status") == "joined" and joined.get("id") == str(TSR), json.dumps(joined))
 BEE = user("bee@seats.test")
 res = one(BEE, "select public.accept_invite(%s)", [inv_bee[1]])
-check("the invitee who arrives second gets {status: full}, not an error",
+# E6e (M.D., 11 November, 2.7): on Pro the one who arrives second comes in as an observer.
+check("on Pro, the invitee who arrives second joins as an observer (E6e), not refused",
+      res.get("status") == "joined" and res.get("seat") is False, json.dumps(res))
+check("…in the team without a seat",
+      su("select has_seat from public.team_members where team_id = %s and user_id = %s", [TSR, BEE]) == [(False,)])
+notes = act(SO, "select kind, payload from public.team_notices where team_id = %s", [TSR])
+check("…and the owner gets a notice naming them, joined as an observer",
+      len(notes) == 1 and notes[0][0] == "joined_as_observer"
+      and notes[0][1]["name"] == "Bee Smith" and notes[0][1]["email"] == "bee@seats.test", str(notes))
+
+# On Free it's refused, as before: the invitation went out while the team had
+# room, then the team dropped to Free (its one seat, the owner's, taken).
+su("update public.subscriptions set seats = 3 where team_id = %s", [TSR])
+inv_dee = act(SO, "select id, token from public.create_invite(%s, 'dee@seats.test', 'Dee Smith')", [TSR])[0]
+su("update public.subscriptions set plan = 'free' where team_id = %s", [TSR])
+DEE = user("dee@seats.test")
+res = one(DEE, "select public.accept_invite(%s)", [inv_dee[1]])
+check("on Free, the invitee who arrives to a full team gets {status: full}, not an error",
       res.get("status") == "full" and "id" not in res, json.dumps(res))
-inv = su("select cancelled_at is not null, cancel_reason, accepted_at from public.team_invites where id = %s", [inv_bee[0]])[0]
+inv = su("select cancelled_at is not null, cancel_reason, accepted_at from public.team_invites where id = %s", [inv_dee[0]])[0]
 check("…their invitation is cancelled, reason no_seats", inv[0] and inv[1] == "no_seats" and inv[2] is None, str(inv))
 check("…and they are not in the team",
-      su("select count(*) from public.team_members where team_id = %s and user_id = %s", [TSR, BEE])[0][0] == 0)
-notes = act(SO, "select kind, payload from public.team_notices where team_id = %s", [TSR])
+      su("select count(*) from public.team_members where team_id = %s and user_id = %s", [TSR, DEE])[0][0] == 0)
+notes = act(SO, "select kind, payload from public.team_notices where team_id = %s and kind = 'invite_cancelled_no_seats'", [TSR])
 check("the owner gets a notice naming them",
-      len(notes) == 1 and notes[0][0] == "invite_cancelled_no_seats"
-      and notes[0][1]["name"] == "Bee Smith" and notes[0][1]["email"] == "bee@seats.test", str(notes))
+      len(notes) == 1 and notes[0][1]["name"] == "Dee Smith" and notes[0][1]["email"] == "dee@seats.test", str(notes))
+inv_bee = inv_dee
 check("a plain member does not see notices", one(CODER, "select count(*) from public.team_notices") == 0)
 act(SO, "update public.team_notices set read_at = now() where team_id = %s", [TSR])
 check("an owner marks a notice read",
@@ -620,12 +638,12 @@ refused("nobody writes notices directly", SO,
         "insert into public.team_notices (team_id, kind) values (%s, 'fake')", [TSR], sqlstate="42501")
 check("the invitation link now says it was cancelled",
       act(None, "select cancelled from public.invite_preview(%s)", [inv_bee[1]]) == [(True,)])
-refused("trying it again says the team is full", BEE, "select public.accept_invite(%s)", [inv_bee[1]],
+refused("trying it again says the team is full", DEE, "select public.accept_invite(%s)", [inv_bee[1]],
         contains="This team is full. Ask the person who invited you.")
 LATE = user("late@seats.test")
-check("joining a full team by code returns {status: full}, with nobody to notify",
+check("joining a full Free team by code returns {status: full}, with nobody to notify",
       one(LATE, "select public.join_team(%s)", [TSR_CODE]).get("status") == "full"
-      and su("select count(*) from public.team_notices where team_id = %s", [TSR])[0][0] == 1)
+      and su("select count(*) from public.team_notices where team_id = %s and kind = 'invite_cancelled_no_seats'", [TSR])[0][0] == 1)
 refused("clients cannot insert invitations directly", SO,
         "insert into public.team_invites (team_id, email) values (%s, 'direct@seats.test')", [TSR], sqlstate="42501")
 refused("…or un-cancel one", SO,
@@ -633,19 +651,19 @@ refused("…or un-cancel one", SO,
 refused("the shared seat check is not callable by clients", SO,
         "select public.claim_seat(%s, %s)", [TSR, inv_bee[0]], sqlstate="42501")
 
-su("update public.subscriptions set seats = 3 where team_id = %s", [TSR])
+su("update public.subscriptions set plan = 'pro', seats = 3 where team_id = %s", [TSR])
 tok_eve = one(SO, "select token from public.create_invite(%s, 'eve@seats.test', 'Eve Jones')", [TSR])
-su("update public.subscriptions set seats = 2 where team_id = %s", [TSR])   # seats lowered after it went out
+su("update public.subscriptions set plan = 'free' where team_id = %s", [TSR])   # dropped to Free after it went out
 EVE = user("eve@seats.test", invite_token=tok_eve)
-check("confirming an email into a team that has filled up adds nobody, and the sign-up still succeeds",
+check("confirming an email into a Free team that has filled up adds nobody, and the sign-up still succeeds",
       su("select count(*) from auth.users where id = %s", [EVE])[0][0] == 1
       and su("select count(*) from public.team_members where team_id = %s and user_id = %s", [TSR, EVE])[0][0] == 0)
 check("…the invitation is cancelled and the notice names Eve",
       su("select cancel_reason from public.team_invites where token = %s", [tok_eve])[0][0] == "no_seats"
       and su("select count(*) from public.team_notices where team_id = %s and payload->>'name' = 'Eve Jones'",
              [TSR])[0][0] == 1)
-su("update public.subscriptions set seats = 5 where team_id = %s", [TSR])
-tok_fay = one(SO, "select token from public.create_invite(%s, 'fay@seats.test')", [TSR])
+su("update public.subscriptions set plan = 'pro', seats = 5 where team_id = %s", [TSR])
+tok_fay =one(SO, "select token from public.create_invite(%s, 'fay@seats.test')", [TSR])
 FAY = user("fay@seats.test")
 res = one(FAY, "select public.accept_invite(%s)", [tok_fay])
 check("with a seat free, accept_invite still returns the team's id and name (all today's app reads)",
@@ -3327,6 +3345,242 @@ check("E6c: 0015, 0016 and 0019 re-run, still one apply_billing() and the lookup
       verification("0015_billing.sql")["one_shape"] and verification("0019_visit_site.sql")["lookup_closed"])
 _, r = e6c_bill(L2_T, 30, sub="sub_l2", customer="cus_l2", status="active", seats=2)
 check("E6c: …and an ended subscription still stays ended", r["outcome"] == "older", str(r))
+
+# ── E6e: seats and observers (0020) ─────────────────────────────────────────
+print("\n— Step E6e: a seat to do field work; observers read only")
+v = verification("0020_observers.sql")
+check("E6e: without pg_cron, 0020 still applies, and says the hourly fit isn't scheduled", v["scheduled"] is False, str(v))
+su("""create schema cron;
+      create table cron.job (
+        jobid    bigserial primary key,
+        jobname  text unique,
+        schedule text not null,
+        command  text not null,
+        active   boolean not null default true,
+        username text not null default current_user);
+      create function cron.schedule(job_name text, schedule text, command text) returns bigint
+      language sql as $$
+        insert into cron.job (jobname, schedule, command) values (job_name, schedule, command)
+        on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command
+        returning jobid
+      $$;""")
+run_file(NEW / "0020_observers.sql")   # after the re-runs above, and now with the stand-in cron
+check("E6e: with Cron, fitting seats runs hourly, after the billing notices",
+      su("select schedule, command from cron.job where jobname = 'pemcora-fit-seats'") == [("37 * * * *", "select public.fit_all_seats()")])
+su("drop schema cron cascade")
+v = verification("0020_observers.sql")
+v["scheduled"] = True   # checked just above, with the stand-in
+check("E6e: 0020's check: everyone seated, writes and files need a seat, members can't seat themselves, invitations say which, scheduled",
+      v["everyone_seated"] and v["writes_need_a_seat"] and v["files_need_a_seat"] and v["members_cannot_seat_themselves"]
+      and v["invites_say_seat"] and v["scheduled"] and v["enforced"] is True, str(v))
+check("E6e: every member who was there keeps a seat (the legacy team's two)",
+      su("select bool_and(has_seat) from public.team_members where team_id = %s", [T0])[0][0] is True)
+
+
+def seat_of(team, uid):
+    rows = su("select has_seat from public.team_members where team_id = %s and user_id = %s", [team, uid])
+    return rows[0][0] if rows else None
+
+
+def worker(uid, team):
+    return one(uid, "select public.is_team_worker(%s)", [team])
+
+
+# A Pro team with two seats: the owner, a member with a seat, and an observer.
+WO = user("e6e-owner@observers.test")
+WT, WT_CODE = act(WO, "select id, invite_code from public.create_organisation('Seated Sparks', 'provider', 'vic_rental')")[0]
+su("update public.subscriptions set plan = 'pro', seats = 2 where team_id = %s", [WT])
+WM = user("e6e-member@observers.test")
+one(WM, "select public.join_team(%s)", [WT_CODE])
+tok_wb = one(WO, "select token from public.create_invite(%s, 'e6e-watcher@observers.test', 'Wat Cher', false)", [WT])
+check("E6e: on Pro, an observer can be invited when the seats are full", tok_wb is not None)
+WB = user("e6e-watcher@observers.test")
+res = one(WB, "select public.accept_invite(%s)", [tok_wb])
+check("E6e: …and joins without a seat, as invited", res.get("status") == "joined" and res.get("seat") is False
+      and seat_of(WT, WB) is False and seat_of(WT, WM) is True, json.dumps(res))
+check("E6e: …with no notice: nobody missed out",
+      su("select count(*) from public.team_notices where team_id = %s and kind = 'joined_as_observer'", [WT])[0][0] == 0)
+refused("E6e: a seat invitation to a full team is still refused (invite them as an observer)", WO,
+        "select public.create_invite(%s, 'e6e-more@observers.test')", [WT], sqlstate="PT402")
+check("E6e: my_seat says who's who",
+      one(WB, "select public.my_seat(%s)", [WT]) == {"member": True, "has_seat": False, "worker": False}
+      and one(WM, "select public.my_seat(%s)", [WT]) == {"member": True, "has_seat": True, "worker": True})
+check("E6e: the members list says who holds a seat",
+      {str(u): s for (u, s) in act(WO, "select user_id, has_seat from public.team_members_list(%s)", [WT])}
+      == {str(WO): True, str(WM): True, str(WB): False})
+
+WC, WL = add_site(WM, WT, "Watched House")
+WV = start_visit(WM, WT, WL, "vic_smoke_alarm", completed=True)
+check("E6e: a member with a seat does field work", WV is not None)
+check("E6e: the observer reads the team's clients, sites and visits",
+      act(WB, "select count(*) from public.clients where team_id = %s", [WT])[0][0] == 1
+      and act(WB, "select count(*) from public.locations where team_id = %s", [WT])[0][0] == 1
+      and act(WB, "select count(*) from public.visits where team_id = %s", [WT])[0][0] == 1)
+refused("E6e: the observer can't add a client, and is told why", WB,
+        "insert into public.clients (team_id, name) values (%s, 'Nope')", [WT], sqlstate="PT403", contains="observer")
+refused("E6e: …or start a visit", WB,
+        "insert into public.visits (team_id, location_id, kind) values (%s, %s, 'vic_smoke_alarm')", [WT, WL], sqlstate="PT403")
+refused("E6e: …or record an export", WB,
+        "insert into public.visit_exports (team_id, visit_id, revision, filename) values (%s, %s, 1, 'x.pdf')", [WT, WV],
+        sqlstate="PT403")
+
+
+def rls_alone(uid, table, sql, params):
+    """The write with that table's seat trigger set aside: what the policies alone do. Rolled back."""
+    try:
+        with db.transaction():
+            db.execute(f"alter table public.{table} disable trigger {table}_gate_worker")
+            db.execute("select set_config('request.jwt.claim.sub', %s, true)", [str(uid)])
+            db.execute("set local role authenticated")
+            db.execute(sql, params)
+            raise psycopg.errors.RaiseException("allowed")   # roll back whatever happened
+    except psycopg.Error as e:
+        return e.sqlstate, str(e).splitlines()[0]
+
+
+for tbl, sql, params in (
+    ("clients", "insert into public.clients (team_id, name) values (%s, 'Nope')", [WT]),
+    ("visits", "insert into public.visits (team_id, location_id, kind) values (%s, %s, 'vic_smoke_alarm')", [WT, WL]),
+    ("visit_exports", "insert into public.visit_exports (team_id, visit_id, revision, filename) values (%s, %s, 1, 'x.pdf')", [WT, WV]),
+):
+    got = rls_alone(WB, tbl, sql, params)
+    check(f"E6e: …and with the trigger set aside, the {tbl} policy alone refuses it (two locks)",
+          got[0] == "42501" and "row-level security" in got[1], str(got))
+act(WB, "update public.locations set address = 'Changed St' where id = %s", [WL])
+act(WB, "update public.visits set technician = 'Obs' where id = %s", [WV])
+act(WB, "delete from public.clients where id = %s", [WC])
+check("E6e: …and changing or deleting anything changes nothing",
+      su("select address from public.locations where id = %s", [WL])[0][0] == "Watched House St"
+      and su("select technician from public.visits where id = %s", [WV])[0][0] != "Obs"
+      and su("select count(*) from public.clients where id = %s", [WC])[0][0] == 1)
+refused("E6e: the observer can't upload a photo to the team's folder", WB,
+        "insert into storage.objects (bucket_id, name) values ('evidence', %s)", [f"{WT}/photo.jpg"], sqlstate="42501")
+act(WM, "insert into storage.objects (bucket_id, name) values ('evidence', %s)", [f"{WT}/photo.jpg"])
+check("E6e: …though a member with a seat can (on Pro)",
+      su("select count(*) from storage.objects where name = %s", [f"{WT}/photo.jpg"])[0][0] == 1)
+refused("E6e: …nor a report PDF", WB,
+        "insert into storage.objects (bucket_id, name) values ('reports', %s)", [f"{WT}/r.pdf"], sqlstate="42501")
+act(WB, "delete from storage.objects where name = %s", [f"{WT}/photo.jpg"])
+check("E6e: …nor delete one", su("select count(*) from storage.objects where name = %s", [f"{WT}/photo.jpg"])[0][0] == 1)
+
+# The functions that write as their owner: the trigger is the lock there.
+refused("E6e: the observer can't send a report (send_report runs as its owner; the trigger stops it)", WB,
+        "select public.send_report(%s, 'landlord@observers.test', '{}'::jsonb)", [WV], sqlstate="PT403", contains="observer")
+WD = act(WM, "select id, token from public.send_report(%s, 'landlord@observers.test', '{}'::jsonb)", [WV])[0]
+refused("E6e: …or resend one", WB, "select public.resend_report(%s)", [WD[0]], sqlstate="PT403")
+refused("E6e: …or withdraw one", WB, "select public.revoke_report(%s)", [WD[1]] if False else [WD[0]], sqlstate="PT403")
+check("E6e: …while the observer can still open the report's link (that only marks it opened)",
+      act(WB, "select count(*) from public.report_preview(%s)", [WD[1]])[0][0] == 1)
+refused("E6e: …and nobody signed in can make themselves a seat", WB,
+        "update public.team_members set has_seat = true where team_id = %s and user_id = %s", [WT, WB], sqlstate="42501")
+
+# Join by code when every seat is taken: an observer, with a notice naming them.
+WJ = user("e6e-joiner@observers.test")
+res = one(WJ, "select public.join_team(%s)", [WT_CODE])
+note = su("""select payload from public.team_notices where team_id = %s and kind = 'joined_as_observer'
+              order by created_at desc limit 1""", [WT])
+check("E6e: joining a full Pro team by code: in, as an observer, and the owners and admins are told who",
+      res.get("status") == "joined" and res.get("seat") is False and seat_of(WT, WJ) is False
+      and note and note[0][0]["email"] == "e6e-joiner@observers.test", f"{res} {note}")
+
+# The owner gives and takes seats.
+refused("E6e: giving a seat when every seat is taken is refused", WO,
+        "select public.set_member_seat(%s, %s, true)", [WT, WB], sqlstate="PT402")
+refused("E6e: …and only the owner gives seats, not a member", WM,
+        "select public.set_member_seat(%s, %s, true)", [WT, WB], contains="owner")
+one(WO, "select public.set_member_seat(%s, %s, false)", [WT, WM])
+check("E6e: the owner takes a seat away: that member now reads only",
+      seat_of(WT, WM) is False and worker(WM, WT) is False)
+refused("E6e: …and can't start a visit", WM,
+        "insert into public.visits (team_id, location_id, kind) values (%s, %s, 'vic_smoke_alarm')", [WT, WL], sqlstate="PT403")
+one(WO, "select public.set_member_seat(%s, %s, true)", [WT, WB])
+check("E6e: …and gives it to the observer, who can now work", seat_of(WT, WB) is True and worker(WB, WT) is True)
+refused("E6e: …but not to someone outside the team", WO,
+        "select public.set_member_seat(%s, %s, true)", [WT, uuid.uuid4()], contains="isn't in this team")
+
+# Seats lowered in Stripe: the most recently seated become observers at once.
+su("update public.subscriptions set seats = 3 where team_id = %s", [WT])
+one(WO, "select public.set_member_seat(%s, %s, true)", [WT, WM])   # owner, WB, WM: 3 of 3
+n_before = su("select count(*) from public.team_notices where team_id = %s and kind = 'seats_reduced'", [WT])[0][0]
+su("update public.subscriptions set seats = 1 where team_id = %s", [WT])
+check("E6e: seats lowered to 1: the owner keeps the seat, the others become observers",
+      seat_of(WT, WO) is True and seat_of(WT, WB) is False and seat_of(WT, WM) is False)
+note = su("""select payload from public.team_notices where team_id = %s and kind = 'seats_reduced'
+              order by created_at desc limit 1""", [WT])[0][0]
+check("E6e: …and the owners and admins are told who, and how many seats there are",
+      note["seats"] == 1 and sorted(note["observers"]) == sorted(["e6e-member@observers.test", "e6e-watcher@observers.test"])
+      and su("select count(*) from public.team_notices where team_id = %s and kind = 'seats_reduced'", [WT])[0][0] == n_before + 1,
+      str(note))
+# Before the flags are made to match, the order holds anyway.
+su("update public.subscriptions set seats = 3 where team_id = %s", [WT])
+for u in (WB, WM):
+    one(WO, "select public.set_member_seat(%s, %s, true)", [WT, u])
+su_raw("update public.subscriptions set seats = 2 where team_id = %s", [WT])   # triggers off: nothing fitted yet
+check("E6e: seats lowered with nothing fitted yet: the latest seated already can't work, the others can",
+      worker(WO, WT) is True and worker(WB, WT) is True and worker(WM, WT) is False
+      and seat_of(WT, WM) is True)
+check("E6e: the hourly fit then makes the flag match, and only for that one",
+      su("select public.fit_all_seats()")[0][0] >= 1 and seat_of(WT, WM) is False and seat_of(WT, WB) is True)
+refused("E6e: nobody signed in can run the fitting", WO, "select public.fit_team_seats(%s)", [WT], sqlstate="42501")
+refused("E6e: …or the hourly one", WO, "select public.fit_all_seats()", sqlstate="42501")
+
+# Pro ending leaves Free's one seat: the owner's.
+su("update public.subscriptions set plan = 'free' where team_id = %s", [WT])
+check("E6e: dropped to Free: the owner holds the one seat; everyone stays, as observers",
+      seat_of(WT, WO) is True and seat_of(WT, WB) is False
+      and su("select count(*) from public.team_members where team_id = %s", [WT])[0][0] == 4)
+refused("E6e: a Free team can't invite an observer", WO,
+        "select public.create_invite(%s, 'e6e-free@observers.test', '', false)", [WT], sqlstate="PT402", contains="Pro")
+# D13: a Free team's one seat is the owner's, and the owner can give it away.
+one(WO, "select public.set_member_seat(%s, %s, false)", [WT, WO])
+one(WO, "select public.set_member_seat(%s, %s, true)", [WT, WB])
+check("E6e (D13): the owner gives the Free seat to a member, who now works; the owner still runs the team",
+      worker(WB, WT) is True and worker(WO, WT) is False and one(WO, "select public.is_team_admin(%s)", [WT]) is True)
+refused("E6e (D13): …and there's still only one", WO, "select public.set_member_seat(%s, %s, true)", [WT, WM], sqlstate="PT402")
+
+# With the limits off, nothing changes for teams as they are, but a seat taken away still holds.
+su("update public.app_settings set enforce_limits = false")
+check("E6e: limits off: everyone holding a seat works, whatever the plan", worker(WB, WT) is True)
+check("E6e: …an observer still reads only", worker(WM, WT) is False)
+su("update public.app_settings set enforce_limits = true")
+
+# A team whose owner holds no seat can still be deleted by its owner (a cascade isn't field work).
+HO = user("e6e-delete@observers.test")
+HT = one(HO, "select id from public.create_organisation('Gone Sparks', 'provider', 'vic_rental')")
+add_site(HO, HT, "Gone House")
+one(HO, "select public.set_member_seat(%s, %s, false)", [HT, HO])
+act(HO, "delete from public.teams where id = %s", [HT])
+check("E6e: an owner without a seat can still delete the team, with its sites",
+      su("select count(*) from public.teams where id = %s", [HT])[0][0] == 0)
+
+# Someone outside the team isn't touched by its seats: a landlord saving a report.
+check("E6e: the trigger asks only the team's own members (a signed-out reader opens the link)",
+      act(None, "select count(*) from public.report_preview(%s)", [WD[1]])[0][0] == 1)
+
+# 0020 re-runs: seats as they are, not handed back.
+run_file(NEW / "0020_observers.sql")
+check("E6e: 0020 re-runs: nobody's seat handed back or taken",
+      seat_of(WT, WB) is True and seat_of(WT, WM) is False and seat_of(WT, WO) is False
+      and verification("0020_observers.sql")["writes_need_a_seat"])
+su("grant update on table public.team_members to authenticated")
+run_file(NEW / "0020_observers.sql")
+refused("E6e: …and re-run with update granted back, members still can't seat themselves", WM,
+        "update public.team_members set has_seat = true where team_id = %s and user_id = %s", [WT, WM], sqlstate="42501")
+
+# Someone invited as an observer who signs up from the link: an observer, even with seats free.
+W2 = one(WO, "select id from public.create_organisation('Second Sparks', 'provider', 'vic_rental')")
+su("update public.subscriptions set plan = 'pro', seats = 5 where team_id = %s", [W2])
+tok_obs = one(WO, "select token from public.create_invite(%s, 'e6e-signup@observers.test', '', false)", [W2])
+WS = user("e6e-signup@observers.test", invite_token=tok_obs)
+check("E6e: signing up from an observer invitation: in the team without a seat, though seats are free",
+      seat_of(W2, WS) is False)
+
+# Moved to another team: they go for a seat there, as anyone joining does.
+act(WO, "select public.move_member(%s, %s, %s)", [WM, WT, W2])
+check("E6e: an observer moved into a team with seats free arrives with a seat", seat_of(W2, WM) is True)
+refused("E6e: …and moved into a full Free team, refused", WO,
+        "select public.move_member(%s, %s, %s)", [WM, W2, WT], sqlstate="PT402")
+check("E6e: …staying where they were", seat_of(W2, WM) is True and seat_of(WT, WM) is None)
 
 print(f"\n{passes} passed, {failures} failed")
 sys.exit(1 if failures else 0)

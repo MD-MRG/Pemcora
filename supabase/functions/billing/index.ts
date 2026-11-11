@@ -180,16 +180,17 @@ Deno.serve(async req => {
       if (!read.ok) return stripeRefused('reading the subscription', read)
       item = proItem(read.data)
     }
-    // People holding seats, and open invitations to one. (E6e counts seat-holders.)
+    // People holding seats, and open invitations to one (E6e: observers and
+    // observer invitations take none).
     const [{ data: members }, { data: invites }] = await Promise.all([
-      caller.from('team_members').select('user_id').eq('team_id', teamId),
-      caller.from('team_invites').select('accepted_at, cancelled_at, expires_at').eq('team_id', teamId),
+      caller.from('team_members').select('user_id, has_seat').eq('team_id', teamId),
+      caller.from('team_invites').select('accepted_at, cancelled_at, expires_at, seat').eq('team_id', teamId),
     ])
     const change = decideSeats({
       team: standing,
       seats: body.seats,
       current: item?.quantity ?? null,
-      inUse: (members ?? []).length + openInvites(invites),
+      inUse: (members ?? []).filter((m: { has_seat?: boolean }) => m.has_seat !== false).length + openInvites(invites),
     })
     if ('error' in change) return json(change, 400)
     const r = await stripe(key, `subscription_items/${encodeURIComponent(item!.id)}`, {

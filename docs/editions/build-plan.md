@@ -2326,6 +2326,48 @@ run the test-mode checks again.
   refused when the seats are full. On Free the owner may give the one seat away (D13).
 - SQL tests: an observer can read and can't write anything, by table and by function; the
   seat races; a seat drop by event and by time; existing teams unchanged.
+- How E6e came out (migration 0020, not applied):
+  - `team_members.has_seat` (every member there keeps one) and `seated_at`;
+    `team_invites.seat`. Members can't insert or update `team_members` (said again).
+  - `is_team_worker()`: a seat, and with limits on, within the plan's seats counted owners
+    first, then by `seated_at`. With limits off it's the seat alone, so today's teams are as
+    they were. `my_seat(team)` gives the app the caller's place.
+  - Two locks on field data, rather than splitting each table's policy: restrictive insert,
+    update and delete policies on the ten tables (each table's own policy and parent check
+    stay as they are), and a trigger on each, which also covers `send_report()` and the other
+    functions that write as their owner. The trigger asks only the team's own signed-in
+    members, and only of the statement they made (not a row changed by another trigger or a
+    cascade, so an owner without a seat can still delete the team). An observer's insert is
+    refused with `PT403`, hint `observer`, in words; an update or delete matches no rows.
+    Sending, resending and withdrawing go through a trigger on `report_deliveries` (not on
+    opening a link or saving it, which readers may do); a landlord removing a link, on
+    `site_links`. Photos and report PDFs: restrictive policies on `storage.objects`.
+  - Seats: `gate_team_seats()` counts seat-holders, keeps `seated_at`, and refuses a seat given
+    beyond the plan. Joining a full Pro team makes the person an observer with a
+    `joined_as_observer` notice (the 2.7 note); `claim_seat()` lets them in on Pro, and on Free
+    refuses and cancels as before, an observer invitation on a team now Free included.
+    `create_invite()` gains `p_seat` (two- and three-argument calls unchanged); a seat
+    invitation counts against the seats, an observer one needs Pro. `accept_invite()` and
+    `join_team()` also return `seat`; the confirm-email path joins with the invitation's seat.
+  - `set_member_seat(team, user, seat)`, the owner's alone.
+  - Moving someone to another team (`move_member()`) resets their seat as it does their
+    role: they go for a seat there as anyone joining does (an observer on a full Pro team,
+    refused on a full Free one).
+  - `fit_team_seats()`: after any change to a plan row (a trigger on `subscriptions`), and
+    hourly (`pemcora-fit-seats`, `fit_all_seats()`, for ends by the clock), the seat-holders
+    past the plan's seats, latest seated first, become observers, with a `seats_reduced`
+    notice listing them.
+  - `team_members_list()` gains `has_seat`.
+  - Seat races (section M of the SQL suite) now expect an observer on Pro and the old
+    refusal on Free. `billing`'s `seats` action counts seat-holders and seat invitations.
+  - `stripe.md` step 8 applies 0020 (sub-steps 13 and 14).
+  - SQL suite 757 (61 new, and section M rewritten); billing 96. 30 breaks made on purpose:
+    28 caught, two after new tests (an observer invitation used to sign up; a move between
+    teams). Two can't be shown by any test and are kept as a margin: the trigger skipping
+    rows changed by a cascade (a team's members go before its rows do), and refusing an
+    observer joining a Free team in the seat gate (the joining functions refuse first).
+  - Not in the database: an observer can still make a PDF or spreadsheet in the browser from
+    what they can read (section 6). The app's read-only mode is E6f.
 
 ##### E6f. Observers in the app
 

@@ -386,7 +386,7 @@ mistake.
 These secrets live only in Supabase. Never in `.env`, the app, the build, GitHub or the deploy
 workflow.
 
-### 8. Apply migrations 0015 to 0019
+### 8. Apply migrations 0015 to 0020
 
 One at a time, in order:
 
@@ -424,13 +424,21 @@ One at a time, in order:
     site's address as it is now.
 12. The last result should show `every_visit_has_site` true, `kept_on_start` true,
     `members_cannot_change` true, `reports_copy_it` true, `lookup_closed` true, `enforced` false.
+13. **New query** again. Paste the whole of `supabase/migrations/0020_observers.sql`, select
+    nothing, **Run**. Every member there now keeps a seat; from now on a member either holds a
+    seat (does field work) or is an observer (reads only), and it adds an hourly Cron job that
+    matches seats to the plan.
+14. The last result should show `everyone_seated` true, `writes_need_a_seat` true,
+    `files_need_a_seat` true, `members_cannot_seat_themselves` true, `invites_say_seat` true,
+    `scheduled` true, `enforced` false. **Integrations → Cron → Jobs** now lists
+    `pemcora-fit-seats` (37 minutes past every hour) too.
 
-All five are safe to run again. None changes anything anyone sees: no team's plan moves until
+All six are safe to run again. None changes anything anyone sees: no team's plan moves until
 Stripe sends an event, and no reminder is added until a Pro team cancels or its card is
 declined.
 
 If `scheduled` says false, Cron couldn't be switched on from SQL: **Integrations → Cron →
-Enable**, then run 0016 and 0017 again.
+Enable**, then run 0016, 0017 and 0020 again.
 
 ### 9. Deploy the three functions
 

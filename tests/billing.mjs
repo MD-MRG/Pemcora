@@ -85,6 +85,7 @@ log('E6d: open invitations only: not accepted, cancelled or expired', C.openInvi
   { accepted_at: '2026-11-01T00:00:00Z', cancelled_at: null, expires_at: '2999-01-01T00:00:00Z' },
   { accepted_at: null, cancelled_at: '2026-11-01T00:00:00Z', expires_at: '2999-01-01T00:00:00Z' },
   { accepted_at: null, cancelled_at: null, expires_at: '2000-01-01T00:00:00Z' },
+  { accepted_at: null, cancelled_at: null, expires_at: '2999-01-01T00:00:00Z', seat: false },
 ]) === 1)
 log('E6d: a declined card is told apart from Stripe failing', C.cardDeclined({ status: 402, data: {} }) && C.cardDeclined({ status: 400, data: { error: { type: 'card_error' } } })
   && !C.cardDeclined({ status: 400, data: { error: { type: 'invalid_request_error' } } }))
@@ -314,6 +315,17 @@ seatCall = calls.stripe.find(c => c.path === '/v1/subscription_items/si_pro')
 log('E6d (H1): down to the people holding them: credited on the next invoice, no payment asked',
   res.status === 200 && seatCall?.body.get('quantity') === '2' && seatCall.body.get('proration_behavior') === 'create_prorations'
   && !seatCall.body.get('payment_behavior'))
+db.invites = [{ accepted_at: null, cancelled_at: null, expires_at: '2999-01-01T00:00:00Z' }]
+reset()
+db.members = [{ user_id: 'u1', has_seat: true }, { user_id: 'u2', has_seat: true }, { user_id: 'u3', has_seat: false }]
+db.invites = [{ accepted_at: null, cancelled_at: null, expires_at: '2999-01-01T00:00:00Z', seat: false }]
+res = await call({ action: 'seats', teamId: TEAM, seats: 2 })
+log('E6e: observers, and invitations as one, hold no seat: down to the two holding seats is fine',
+  res.status === 200 && calls.stripe.find(c => c.path === '/v1/subscription_items/si_pro')?.body.get('quantity') === '2', JSON.stringify(res.body))
+reset()
+res = await call({ action: 'seats', teamId: TEAM, seats: 1 })
+log('E6e: …but not below them', res.status === 400 && res.body.code === 'seats_in_use' && /2 people/.test(res.body.error), JSON.stringify(res.body))
+db.members = [{ user_id: 'u1' }, { user_id: 'u2' }]
 db.invites = [{ accepted_at: null, cancelled_at: null, expires_at: '2999-01-01T00:00:00Z' }]
 reset()
 stripe.declined = true

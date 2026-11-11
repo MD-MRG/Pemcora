@@ -149,9 +149,9 @@ export function proItem(subscription) {
   return item ? { id: item.id, quantity: Number.isInteger(item.quantity) ? item.quantity : 1 } : null
 }
 
-/** Invitations still open: not accepted, not cancelled, not expired. */
+/** Invitations still open to a seat: not accepted, cancelled or expired, and not as an observer (E6e). */
 export const openInvites = (rows, now = Date.now()) =>
-  (rows ?? []).filter(i => !i.accepted_at && !i.cancelled_at && (!i.expires_at || Date.parse(i.expires_at) > now)).length
+  (rows ?? []).filter(i => i.seat !== false && !i.accepted_at && !i.cancelled_at && (!i.expires_at || Date.parse(i.expires_at) > now)).length
 
 /**
  * Stripe Checkout's form for a new subscription. The team's id goes on the
