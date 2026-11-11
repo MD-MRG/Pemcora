@@ -362,6 +362,8 @@ export async function getEntitlements(teamId) {
     hasSeat: data.has_seat ?? true,
     worker: data.worker ?? true,
     pausedUntil: data.paused_until ?? null,
+    // E6g/E6h: no free inspection here because another Free team of the owner's has it.
+    freeElsewhere: !!data.free_elsewhere,
     visitLimit: data.visit_limit ?? null,
     visitsUsed: Number(data.visits_used ?? 0),
     packs: data.packs ?? ['core'],
@@ -547,8 +549,10 @@ export async function removeMember(teamId, userId) {
 
 // A new team that knows what it is. All six arguments, because the sign-up function
 // is the overload in 0008 that takes all six.
-export async function createOrganisation({ name, description, accountType, packId, state, addons }) {
-  const { data, error } = await supabase.rpc('create_organisation', {
+// `forPro` (E6h): the person already has a Free team of this kind (D11), and this one
+// goes straight to Checkout. Made anyway; no free inspection until it's paid (0021).
+export async function createOrganisation({ name, description, accountType, packId, state, addons, forPro = false }) {
+  const { data, error } = await supabase.rpc(forPro ? 'create_organisation_for_pro' : 'create_organisation', {
     p_name: name,
     p_account_type: accountType,
     p_pack_id: packId ?? null,

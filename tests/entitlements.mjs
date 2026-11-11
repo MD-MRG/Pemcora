@@ -96,7 +96,10 @@ const plan = (over = {}) => ({
   log('nor when nothing is known', !ent.startNeedsUpgrade(null, 'maintenance'))
   log('without the pack it does', ent.startNeedsUpgrade(plan({ packs: ['core'] }), 'maintenance'))
   log('but not with the limits off', !ent.startNeedsUpgrade(plan({ enforced: false, packs: ['core'] }), 'maintenance'))
-  log('and never for a core workflow', !ent.startNeedsUpgrade(plan({ packs: ['core'] }), 'custom'))
+  log('a core workflow (Custom List) on Free: it does, since E6g', ent.startNeedsUpgrade(plan({ packs: ['core'] }), 'custom'))
+  log('…but not on Pro, nor with the limits off',
+    !ent.startNeedsUpgrade(plan({ packs: ['core'], isPro: true, visitLimit: null }), 'custom')
+    && !ent.startNeedsUpgrade(plan({ packs: ['core'], enforced: false }), 'custom'))
 }
 
 // ── The banners ─────────────────────────────────────────────────────────────

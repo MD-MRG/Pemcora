@@ -12,7 +12,8 @@ import BillingCard from '../components/BillingCard.jsx'
 import IntervalSettings from '../components/IntervalSettings.jsx'
 import { getSettings, saveSettings, saveCompany, storageUsage } from '../lib/settingsStore.js'
 import { useEntitlements } from '../context/team.js'
-import { isProvider, usesPack } from '../lib/entitlements.js'
+import { customNeedsPro, customSheet, isProvider, usesPack } from '../lib/entitlements.js'
+import UpgradeSheet from '../components/UpgradeSheet.jsx'
 import { recurringWorkflows } from '../lib/intervals.js'
 import { WORKFLOWS, workflow } from '../data/packs/index.js'
 
@@ -94,7 +95,13 @@ export default function Settings() {
   const entitlements = useEntitlements()
   const inspects = isProvider(entitlements)
   const lists = TEMPLATES.filter(t => usesPack(entitlements, workflow(t.kind).packId))
-  const shownKind = lists.some(t => t.kind === templateKind) ? templateKind : lists[0]?.kind
+  // The Custom List is Pro's once the limits are on (E6g): its tab stays, with the upgrade.
+  const customLocked = customNeedsPro(entitlements)
+  const [sheet, setSheet] = useState(null)
+  const shownKind =
+    lists.some(t => t.kind === templateKind) && !(templateKind === 'custom' && customLocked)
+      ? templateKind
+      : lists.find(t => !(t.kind === 'custom' && customLocked))?.kind
   // A team whose checks end in a sign-off: licence numbers belong on its reports.
   const signsOff = WORKFLOWS.some(w => w.page?.signoff && usesPack(entitlements, w.packId))
 
@@ -118,6 +125,7 @@ export default function Settings() {
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-5 p-6">
+      {sheet && <UpgradeSheet sheet={sheet} onClose={() => setSheet(null)} />}
       {saveError && (
         <p className="border-fail/30 bg-fail/5 text-fail rounded-lg border px-4 py-3 text-[13.5px]">
           {saveError}
@@ -298,7 +306,8 @@ export default function Settings() {
               <button
                 key={t.kind}
                 type="button"
-                onClick={() => setTemplateKind(t.kind)}
+                // Custom List is Pro's (E6g): on Free the tab offers the upgrade instead.
+                onClick={() => (t.kind === 'custom' && customLocked ? setSheet(customSheet()) : setTemplateKind(t.kind))}
                 aria-pressed={shownKind === t.kind}
                 className={`-mb-px min-h-[42px] rounded-t-lg border-b-2 px-4 text-[13.5px] font-semibold ${
                   shownKind === t.kind
@@ -307,6 +316,9 @@ export default function Settings() {
                 }`}
               >
                 {t.tab}
+                {t.kind === 'custom' && customLocked && (
+                  <span className="bg-brass/25 text-navy-ink ml-1.5 rounded-full px-1.5 py-0.5 text-[10.5px] font-bold">Pro</span>
+                )}
               </button>
             ))}
           </div>

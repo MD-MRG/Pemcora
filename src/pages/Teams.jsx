@@ -18,7 +18,7 @@ import {
   dismissNotice,
 } from '../lib/api.js'
 import { Link } from 'react-router-dom'
-import { payForAddons, seatSheet } from '../lib/entitlements.js'
+import { payForAddons, payForPro, priceText, seatSheet } from '../lib/entitlements.js'
 import { noticeDate, noticeText } from '../lib/notices.js'
 import { classifySaveError } from '../lib/saveErrors.js'
 import Field from '../components/Field.jsx'
@@ -599,6 +599,8 @@ export default function Teams() {
   const [newDescription, setNewDescription] = useState('')
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState(0) // starts the questions again for the next team
+  // A second Free team of a kind, refused (D11): the choice, to make it on Pro instead.
+  const [oneFree, setOneFree] = useState(null)
   const [sheet, setSheet] = useState(null)
   // Add-ons' prices for a new team, from Stripe (E1d). Null while they aren't on sale.
   const [prices, setPrices] = useState(null)
@@ -664,23 +666,34 @@ export default function Teams() {
     )
   }
 
-  async function create(choice) {
+  async function create(choice, { forPro = false } = {}) {
     setCreating(true)
     setProblem('')
+    setOneFree(null)
     const { data, error } = await createOrganisation({
       name: newName.trim(),
       description: newDescription.trim(),
       ...choice,
+      forPro,
     })
     setCreating(false)
     if (error) {
-      setProblem(error.message)
+      // One Free team per person per trade (D11, E6h): offer to make this one on Pro.
+      if (error.hint === 'one_free_team') setOneFree({ choice, message: error.message })
+      else setProblem(error.message)
       return
     }
     setNewName('')
     setNewDescription('')
     setCreated(n => n + 1)
     await loadMembers()
+    if (forPro) {
+      // Made to be paid for: straight to Checkout, one seat and any add-ons.
+      const { outcome, message } = await payForPro(data?.id, choice.addons)
+      if (outcome === 'not-yet') setProblem('The team was made, but paying for Pro isn’t open yet. Until it is, it has no free inspection.')
+      else if (outcome === 'refused') setProblem(`The team was made, but Checkout didn’t open: ${message}`)
+      return
+    }
     // Add-ons picked: off to Checkout for Pro and those packs (E1d).
     if (prices) await payForAddons(data?.id, choice.addons)
   }
@@ -750,9 +763,37 @@ export default function Teams() {
               busy={creating}
               prices={prices}
               canConfirm={!!newName.trim()}
-              onConfirm={create}
+              onConfirm={choice => create(choice)}
             />
           </div>
+          {oneFree && (
+            <div className="sm:col-span-2">
+              <Notice blocked title={oneFree.message}>
+                <p>
+                  A team made on Pro goes straight to Checkout: one seat
+                  {prices?.pro ? ` at ${priceText(prices.pro)} a month` : ''}, and any add-ons you picked. Until it’s
+                  paid for it has no free inspection.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={creating || !newName.trim()}
+                    onClick={() => create(oneFree.choice, { forPro: true })}
+                    className="bg-navy min-h-[42px] rounded-lg px-4 text-[13.5px] font-semibold text-white hover:bg-[#24486e] disabled:opacity-55"
+                  >
+                    {creating ? 'Making it…' : 'Make it on Pro'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOneFree(null)}
+                    className="border-hair text-navy min-h-[42px] rounded-lg border bg-white px-4 text-[13.5px] font-semibold hover:bg-slate-50"
+                  >
+                    Not now
+                  </button>
+                </div>
+              </Notice>
+            </div>
+          )}
         </div>
       </section>
 

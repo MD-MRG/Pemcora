@@ -117,10 +117,18 @@ export function allowance(e) {
   }
 }
 
+/** The Custom List (the core pack's) is Pro's once the limits are on (E6g, M.D.'s note in 2.1). */
+export const customNeedsPro = e => !!e?.enforced && !e?.isPro
+
 /** Should the Start button say so? It still asks the database when pressed: a second
  *  device can join an open visit with the allowance used up (2.5). */
 export function startNeedsUpgrade(e, kind) {
-  return !!allowance(e)?.usedUp || (!!e?.enforced && !holdsPack(e, workflow(kind).packId))
+  const packId = workflow(kind).packId
+  return (
+    !!allowance(e)?.usedUp ||
+    (!!e?.enforced && !holdsPack(e, packId)) ||
+    (packId === 'core' && customNeedsPro(e))
+  )
 }
 
 /** What the starter pack could be swapped for: nothing for a team without one, or
@@ -166,10 +174,15 @@ function nextReset(now) {
 
 export const resetDay = (month, now = new Date()) => dayLabel(nextReset(now), month, 'UTC')
 
+/** Said instead of the allowance when another Free team of the owner's has it (D11). */
+export const FREE_ELSEWHERE_LINE =
+  "No free inspection for this team: another Free team of its owner's does this kind of work and has it. Upgrade this team to Pro to start visits here."
+
 /** "1 of 1 free inspection used this month · resets 1 Dec" */
 export function usageLine(e, now = new Date()) {
   const left = allowance(e)
   if (!left) return null
+  if (e.freeElsewhere) return FREE_ELSEWHERE_LINE
   const noun = left.limit === 1 ? 'inspection' : 'inspections'
   return `${left.used} of ${left.limit} free ${noun} used this month · resets ${resetDay('short', now)}`
 }
@@ -212,6 +225,20 @@ const PRO_ADDS = ['Unlimited inspections', 'Photos', 'Your logo on reports', 'Re
 const KEPT = "Anything you've entered is kept and saves once you upgrade."
 
 function allowanceSheet(e, now) {
+  // One Free team per person per trade (D11): this one's owner has another.
+  if (e?.freeElsewhere) {
+    return {
+      title: 'Another Free team has the free inspection',
+      lines: [
+        'Each person has one Free team for each kind of work, and another team of its owner\'s has this one\'s. On Pro, this team has unlimited inspections.',
+      ],
+      adds: PRO_ADDS,
+      kept: KEPT,
+      action: 'Upgrade to Pro',
+      ask: 'to upgrade',
+      intent: { kind: 'pro' },
+    }
+  }
   const limit = e?.visitLimit ?? null
   const what =
     limit === 1
@@ -265,10 +292,24 @@ function packSheet(e, packId) {
   }
 }
 
+/** The Custom List on Free (E6g). */
+export const customSheet = () => ({
+  title: 'Custom lists come with Pro',
+  lines: [
+    'Make your own lists for any kind of job. Custom lists already done stay as they are, and one that’s open can still be finished.',
+  ],
+  adds: ['Custom lists', ...PRO_ADDS],
+  kept: KEPT,
+  action: 'Upgrade to Pro',
+  ask: 'to upgrade',
+  intent: { kind: 'pro' },
+})
+
 /** A visit the plan refused. The refusal's code says it was the plan, and what the
  *  team holds says which part of it. Never the message text. */
 export function visitSheet(e, kind, now = new Date()) {
   const packId = workflow(kind).packId
+  if (packId === 'core' && customNeedsPro(e)) return customSheet()
   return holdsPack(e, packId) ? allowanceSheet(e, now) : packSheet(e, packId)
 }
 
@@ -424,6 +465,27 @@ export async function payForAddons(teamId, addons, use = deps) {
     /* kept in addons_wanted, offered again in Settings */
   }
   return null
+}
+
+/**
+ * A team made to be paid for (E6h): its owner already has a Free team of that kind
+ * (D11), so it's made for Pro and goes straight to Checkout, one seat and any
+ * add-ons picked. 'redirect', 'not-yet' (billing isn't set up), or 'refused' with
+ * the words. Until it's paid, the team has no free inspection (0021).
+ */
+export async function payForPro(teamId, addons = [], use = deps) {
+  if (!teamId) return { outcome: 'not-yet' }
+  try {
+    const res = await use.api.startCheckout(teamId, { seats: 1, packs: addons ?? [] })
+    if (res?.url) {
+      use.go(res.url)
+      return { outcome: 'redirect' }
+    }
+    return { outcome: 'refused', message: 'That didn’t work. Try again from Settings, under Plan and billing.' }
+  } catch (err) {
+    if (err?.code === 'not_set_up') return { outcome: 'not-yet' }
+    return { outcome: 'refused', message: err?.message || 'That didn’t work. Try again from Settings, under Plan and billing.' }
+  }
 }
 
 /**

@@ -2483,6 +2483,28 @@ run the test-mode checks again.
 - Start custom list and Settings' Custom List tab go behind the upgrade sheet on Free.
 - A Free team with no free inspection (D11) says why on the usage line.
 - Browser tests.
+- How E6h came out:
+  - Sign-up's own screen is only for someone with no team yet, so it can't meet the refusal;
+    the Teams page's "Create a team" can. Refused with hint `one_free_team`, it shows the
+    database's words and "Make it on Pro": one seat (with its price) and any add-ons picked,
+    and until it's paid the team has no free inspection. That makes the same choice again
+    with `create_organisation_for_pro()` and goes straight to Checkout (`payForPro()`). "Not
+    now" leaves it. Any other refusal is said as before.
+  - A team with no free inspection because another has it: the usage line says "No free
+    inspection for this team: another Free team of its owner's does this kind of work and has
+    it. Upgrade this team to Pro to start visits here.", Start says "Upgrade to start", and a
+    refused start's sheet says "Another Free team has the free inspection".
+  - The Custom List on Free (limits on): Start says "Upgrade to start" and a refused start
+    gets "Custom lists come with Pro"; Settings' Custom List tab is marked Pro and opens the
+    same sheet instead of the list. On Pro, or with the limits off, as before.
+  - `api.getEntitlements()` reads `free_elsewhere`.
+  - `tests/free-teams-app.mjs` (in `npm test`), 32 checks; `tests/entitlements.mjs`'s "never
+    for a core workflow" now says a core workflow needs Pro on Free. 19 breaks made on
+    purpose, all caught (three after new checks: `api.js`'s `free_elsewhere` and
+    `create_organisation_for_pro`, and a Custom List tab left open when the team drops to
+    Free). `npm test` 2266, all passing.
+  - Test runs write screenshots and spreadsheets into the repo root (an existing habit of the
+    suites); one, `settings-report.xlsx`, stopped the dev server's file watcher mid-run.
 
 ##### E6i. Re-check, then the switch
 

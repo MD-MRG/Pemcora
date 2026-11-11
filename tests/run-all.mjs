@@ -68,6 +68,7 @@ const SUITES = [
   'visit-site',
   'observers',
   'seats-app',
+  'free-teams-app',
 ]
 
 // Fail fast and clearly. Without this, every suite times out one after another
