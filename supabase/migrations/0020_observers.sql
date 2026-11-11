@@ -665,7 +665,33 @@ language sql security definer set search_path = public as $$
   order by case m.role when 'owner' then 0 when 'admin' then 1 else 2 end, m.created_at;
 $$;
 
+-- 0005's overview of everyone in the teams the caller runs, with each one's
+-- seat (E6f): the Teams page gives and takes seats from it.
+drop function if exists public.all_members_overview();
+create function public.all_members_overview()
+returns table (
+  user_id   uuid,
+  email     text,
+  team_id   uuid,
+  team_name text,
+  role      text,
+  joined_at timestamptz,
+  has_seat  boolean
+)
+language sql security definer set search_path = public, auth as $$
+  select m.user_id, u.email::text, m.team_id, t.name, m.role, m.created_at, m.has_seat
+  from public.team_members m
+  join public.teams t on t.id = m.team_id
+  join auth.users u on u.id = m.user_id
+  where public.is_team_admin(m.team_id)
+  order by t.name,
+           case m.role when 'owner' then 0 when 'admin' then 1 else 2 end,
+           u.email;
+$$;
+
 -- ── Who may call what ────────────────────────────────────────────────────────
+revoke execute on function public.all_members_overview()        from public, anon;
+grant  execute on function public.all_members_overview()        to authenticated;
 revoke execute on function public.is_team_worker(uuid)          from public, anon;
 grant  execute on function public.is_team_worker(uuid)          to authenticated;
 revoke execute on function public.my_seat(uuid)                 from public, anon;

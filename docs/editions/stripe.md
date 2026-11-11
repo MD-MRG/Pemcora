@@ -473,6 +473,13 @@ npx supabase@latest functions deploy billing --project-ref ygqcmlzanegqjmpbkbwc
 npx supabase@latest functions deploy notify-admins --no-verify-jwt --project-ref ygqcmlzanegqjmpbkbwc
 ```
 
+`send-invite` changed too (E6f: an invitation can be for a seat or as an observer), so deploy
+it again, as before (its login check stays on):
+
+```bash
+npx supabase@latest functions deploy send-invite --project-ref ygqcmlzanegqjmpbkbwc
+```
+
 `stripe-webhook` needs `--no-verify-jwt` because Stripe sends no Supabase login: Stripe's
 signature is the check. `billing` keeps the login check: only a signed-in person reaches it,
 and it then checks they're an owner or admin. `notify-admins` is called by Cron, not a person,

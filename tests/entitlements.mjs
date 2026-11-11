@@ -139,7 +139,10 @@ const plan = (over = {}) => ({
   const full = ent.seatSheet('Northpoint', { isPro: false })
   log('a full team says which', full.title === 'Northpoint is full', full.title)
   log('on Free it offers Pro', full.action === 'Upgrade to Pro' && full.adds.length > 0)
-  log('on Pro it offers seats', ent.seatSheet('Northpoint', { isPro: true }).action === 'Add seats')
+  log('on Pro it offers a seat more than it has (E6f)',
+    ent.seatSheet('Northpoint', { isPro: true, seatLimit: 3 }).action === 'Add a seat'
+    && ent.seatSheet('Northpoint', { isPro: true, seatLimit: 3 }, 't').intent.seats === 4
+    && ent.seatSheet('Northpoint', { isPro: true, seatLimit: 3 }, 't').intent.kind === 'seats')
   log('and doesn\'t promise anything entered is kept, as nothing was', !full.kept)
 }
 
@@ -831,7 +834,7 @@ try {
 
       teamsAnswers = { 'send-invite': full, team_entitlements: { status: 200, body: { is_pro: true, packs: ['core'] } } }
       await invite()
-      log('on Pro it offers seats', await until(async () => (await dialogs(page)) === 1 && (await dialog(page).getByRole('button', { name: 'Add seats' }).count()) === 1))
+      log('on Pro it offers seats', await until(async () => (await dialogs(page)) === 1 && (await dialog(page).getByRole('button', { name: 'Add a seat' }).count()) === 1))
       await dialog(page).getByRole('button', { name: 'Not now' }).click()
 
       teamsAnswers = { 'send-invite': { status: 400, body: { error: 'They could upgrade to Pro, but that person is already in this team' } } }

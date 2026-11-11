@@ -5,7 +5,8 @@
  *
  * Notices are made by the database: an invitation cancelled for want of seats
  * (0006), a client turning off re-check reminders (0007), add-on packs removed
- * (0015), Pro ending and a payment that didn't go through (0016).
+ * (0015), Pro ending and a payment that didn't go through (0016), someone
+ * joining as an observer and seats reduced (0020).
  */
 import { packById } from '../data/packs/index.js'
 import { dayLabel } from './entitlements.js'
@@ -61,6 +62,25 @@ export function noticeText(notice) {
       const name = text(p.name, 60)
       const who = name ? `${name}${email ? ` (${email})` : ''}` : email || 'someone'
       return { title: `The invitation for ${who} was cancelled because all seats are taken.` }
+    }
+    // Seats and observers (E6e; M.D.'s note in 2.7).
+    case 'joined_as_observer': {
+      const email = text(p.email)
+      const name = text(p.name, 60)
+      const who = name ? `${name}${email ? ` (${email})` : ''}` : email || 'Someone'
+      return {
+        title: `${who} joined as an observer because all seats are taken.`,
+        link: { to: '/teams', label: 'Give them a seat' },
+      }
+    }
+    case 'seats_reduced': {
+      const people = (Array.isArray(p.observers) ? p.observers : []).map(e => text(e)).filter(Boolean)
+      const seats = Number.isInteger(p.seats) ? p.seats : null
+      const now = seats === null ? 'The team has fewer seats' : `The team has ${seats} ${seats === 1 ? 'seat' : 'seats'} now`
+      return {
+        title: `${now}, so ${people.length ? people.join(', ') : 'some members'} ${people.length === 1 ? 'is an observer' : 'are observers'} until given a seat again.`,
+        link: { to: '/teams', label: 'Rearrange seats' },
+      }
     }
     case 'reminder_opt_out': {
       const who = text(p.contact_name, 60) || text(p.contact_email) || 'The client'

@@ -6,7 +6,10 @@ import { createRoot } from 'react-dom/client'
 import { HashRouter } from 'react-router-dom'
 import { AuthContext } from '../../src/context/auth.js'
 import { TeamContext } from '../../src/context/team.js'
-import { visitSheet } from '../../src/lib/entitlements.js'
+import { openEntitlements, upgradeConfirmation, visitSheet } from '../../src/lib/entitlements.js'
+
+// What the banner above every page would say (PlanBanners isn't mounted with a card).
+export const confirmation = () => upgradeConfirmation()
 import StarterPackCard from '../../src/components/StarterPackCard.jsx'
 import BillingCard from '../../src/components/BillingCard.jsx'
 import PlanBanners from '../../src/components/PlanBanners.jsx'
@@ -54,6 +57,11 @@ function mount(role, content, { hasTeam = true, others = [] } = {}) {
     </AuthContext.Provider>,
   )
 }
+
+// The plan the mounted pages see, from the same copy of entitlements.js they use
+// (after a hot reload the page can hold more than one). `read` answers each time
+// it's asked.
+export const openPlan = read => openEntitlements('team', 'user', { getEntitlements: read })
 
 export const mountSheet = (role, plan = null) =>
   mount(role, <UpgradeSheet sheet={visitSheet(plan, 'maintenance')} onClose={() => {}} />)

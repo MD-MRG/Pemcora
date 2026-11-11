@@ -60,7 +60,7 @@ Deno.serve(async req => {
   const authorization = req.headers.get('Authorization')
   if (!authorization) return json({ error: 'Not authenticated' }, 401)
 
-  let body: { teamId?: string; email?: string; appUrl?: string }
+  let body: { teamId?: string; email?: string; appUrl?: string; seat?: boolean }
   try {
     body = await req.json()
   } catch {
@@ -86,6 +86,9 @@ Deno.serve(async req => {
   const { data: invite, error } = await caller.rpc('create_invite', {
     p_team_id: body.teamId,
     p_email: body.email,
+    // As an observer (E6e, Pro only): sent only then, so a database without 0020
+    // is asked exactly as before.
+    ...(body.seat === false ? { p_seat: false } : {}),
   })
   // The code and hint go back with it: they're how the app tells a full team, which
   // gets the upgrade sheet, from any other refusal.

@@ -409,6 +409,9 @@ export const startCheckout = (teamId, { seats = null, packs = [] } = {}) =>
 /** Stripe's customer portal for the team: { url }. */
 export const openBillingPortal = teamId => billing({ action: 'portal', teamId })
 
+/** The number of Pro seats (E6d): more is charged at once; fewer no lower than the people holding them. { seats }. */
+export const changeSeats = (teamId, seats) => billing({ action: 'seats', teamId, seats })
+
 /** The packs the team picked at sign-up, before billing existed (B5). */
 export async function wantedAddons(teamId) {
   const { data, error } = await supabase.from('teams').select('addons_wanted').eq('id', teamId).maybeSingle()
@@ -466,6 +469,7 @@ export async function listMembers(teamId) {
     email: m.email,
     role: m.role,
     joinedAt: m.joined_at,
+    hasSeat: m.has_seat ?? true, // E6f; nothing said is a seat
   }))
 }
 
@@ -503,7 +507,15 @@ export async function listAllMembers() {
     teamName: m.team_name,
     role: m.role,
     joinedAt: m.joined_at,
+    // E6f. Nothing said (a database without 0020) is a seat, as everyone had one.
+    hasSeat: m.has_seat ?? true,
   }))
+}
+
+/** The owner gives or takes a member's seat (E6e). Giving one when every seat is taken is refused with the plan's code. */
+export async function setMemberSeat(teamId, userId, seat) {
+  const { error } = await supabase.rpc('set_member_seat', { p_team_id: teamId, p_user_id: userId, p_seat: !!seat })
+  if (error) throw error
 }
 
 // Owner of both teams, and never a team's own owner. Their clients and visits
@@ -567,14 +579,18 @@ const inviteFromRow = i => ({
   createdAt: i.created_at,
   expiresAt: i.expires_at,
   acceptedAt: i.accepted_at,
+  // E6e: for a seat, or as an observer. Nothing said is a seat.
+  seat: i.seat ?? true,
 })
 
 // Returns the token as well as the row: whoever asked for the invitation is
-// the one who has to deliver it.
-export async function createInvite(teamId, email) {
+// the one who has to deliver it. `seat` false invites an observer (Pro only, E6e);
+// only then is it sent, so a database without 0020 is asked as before.
+export async function createInvite(teamId, email, seat = true) {
   const { data, error } = await supabase.rpc('create_invite', {
     p_team_id: teamId,
     p_email: email,
+    ...(seat ? {} : { p_seat: false }),
   })
   if (error) throw error
   return inviteFromRow(data)
@@ -592,10 +608,10 @@ export async function createInvite(teamId, email) {
  * Always returns { link, emailed }: the caller says "emailed to them" or "send
  * them this" from the same shape, and never claims an email that did not go.
  */
-export async function sendInvite(teamId, email) {
+export async function sendInvite(teamId, email, { seat = true } = {}) {
   try {
     const { data, error } = await supabase.functions.invoke('send-invite', {
-      body: { teamId, email, appUrl: emailRedirectUrl() },
+      body: { teamId, email, appUrl: emailRedirectUrl(), ...(seat ? {} : { seat: false }) },
     })
     // A non-2xx carries our own { error } body, which is the useful message —
     // FunctionsHttpError's own text is only ever "non-2xx status code". The code and
@@ -613,7 +629,7 @@ export async function sendInvite(teamId, email) {
     // A refusal — not an admin, address already in the team — is a real answer
     // and has to surface, not be quietly retried into the same refusal.
     if (e instanceof Error && !/fetch|network|Failed to send|not found/i.test(e.message)) throw e
-    const invite = await createInvite(teamId, email)
+    const invite = await createInvite(teamId, email, seat)
     return { link: inviteUrl(invite.token), emailed: false, email: invite.email }
   }
 }

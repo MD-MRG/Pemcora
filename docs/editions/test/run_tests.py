@@ -3413,6 +3413,11 @@ check("E6f: the plan the app reads says who may work: the observer can't, the me
 check("E6f: …how many hold seats, beside how many are in the team", ent_wb["seats_held"] == 2 and ent_wb["seats_used"] == 3,
       json.dumps({k: ent_wb.get(k) for k in ("seats_held", "seats_used")}))
 check("E6f: …and when a pause ends Pro (none here)", "paused_until" in ent_wb and ent_wb["paused_until"] is None)
+check("E6f: …and so does the accounts overview of every team the caller runs",
+      {str(u): s for (u, t, s) in act(WO, "select user_id, team_id, has_seat from public.all_members_overview()") if str(t) == str(WT)}
+      == {str(WO): True, str(WM): True, str(WB): False})
+check("E6f: …and shows a plain member nothing of the team",
+      act(WM, "select count(*) from public.all_members_overview()")[0][0] == 0)
 check("E6e: the members list says who holds a seat",
       {str(u): s for (u, s) in act(WO, "select user_id, has_seat from public.team_members_list(%s)", [WT])}
       == {str(WO): True, str(WM): True, str(WB): False})

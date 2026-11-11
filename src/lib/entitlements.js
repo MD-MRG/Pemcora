@@ -188,6 +188,14 @@ export function planBanners(e, now = new Date()) {
       title: `The last payment for Pro didn't go through. Update the card by ${dayLabel(new Date(e.pastDueUntil), 'long')}, or this team moves to the Free plan.`,
     })
   }
+  // A pause made in Stripe (E6c; M.D.'s note in 2.6): Pro until the end of the
+  // period it was paused in.
+  if (ahead(e.pausedUntil) && !(ahead(e.cancelAt) && new Date(e.cancelAt) <= new Date(e.pausedUntil))) {
+    banners.push({
+      kind: 'paused',
+      title: `Billing for Pro is paused. Pro ends on ${dayLabel(new Date(e.pausedUntil), 'long')} unless it's resumed.`,
+    })
+  }
   if (ahead(e.cancelAt)) {
     banners.push({
       kind: 'cancelling',
@@ -276,9 +284,11 @@ export function seatSheet(teamName, plan, teamId = null) {
         title,
         lines,
         adds: [],
-        action: 'Add seats',
+        action: 'Add a seat',
         ask: 'to add seats',
-        intent: { kind: 'seats', teamId },
+        // One more than it has, charged at once (E6d). The person can join as an
+        // observer meanwhile (2.7).
+        intent: { kind: 'seats', teamId, seats: (plan.seatLimit ?? plan.seatsHeld ?? 0) + 1 },
       }
     : {
         title,
@@ -339,7 +349,24 @@ export async function startUpgrade(intent = { kind: 'pro' }, use = deps) {
     return { outcome: 'redirect' }
   }
   try {
-    if (intent.kind === 'seats' || intent.kind === 'manage') return await toPortal()
+    if (intent.kind === 'manage') return await toPortal()
+    // Seats change in Pemcora, charged at once (E6d; M.D.'s note in 2.7), not in
+    // Stripe's portal.
+    if (intent.kind === 'seats') {
+      if (!Number.isInteger(intent.seats)) {
+        return { outcome: 'refused', message: 'Choose the number of seats in Settings, under Plan and billing.' }
+      }
+      await use.api.changeSeats(teamId, intent.seats)
+      if (teamId === state.teamId) {
+        const fresh = await waitForPlan(value => value?.seatLimit === intent.seats)
+        state.confirmation =
+          fresh?.seatLimit === intent.seats
+            ? `The team has ${intent.seats} ${intent.seats === 1 ? 'seat' : 'seats'} now.`
+            : 'The seats are being changed. They show here as soon as Stripe confirms it.'
+        emit()
+      }
+      return { outcome: 'added' }
+    }
     const e = teamId === state.teamId ? state.value : null
     const packs = intent.kind === 'pack' ? [intent.packId] : []
     // Packs come with Pro (D2): a team not on Pro buys its seats with them.

@@ -1,12 +1,13 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import Notice from './Notice.jsx'
-import { useCanManage, useEntitlements } from '../context/team.js'
-import { getPrices, wantedAddons } from '../lib/api.js'
+import { useCanManage, useEntitlements, useTeam } from '../context/team.js'
+import { getPrices, listMembers, setMemberSeat, wantedAddons } from '../lib/api.js'
 import { offeredPacks } from '../data/packs/index.js'
 import {
   entitledTeam,
   isProvider,
   priceText,
+  refreshEntitlements,
   startUpgrade,
   subscribeEntitlements,
 } from '../lib/entitlements.js'
@@ -107,6 +108,10 @@ export default function BillingCard() {
         </div>
       )}
 
+      {isPro && entitlements.seatLimit !== null && entitlements.seatLimit !== undefined && (
+        <Seats entitlements={entitlements} teamId={teamId} price={prices?.pro} busy={busy} setBusy={setBusy} />
+      )}
+
       {isPro && (
         <div className="mt-4">
           <button
@@ -118,7 +123,7 @@ export default function BillingCard() {
             {busy === 'manage' ? 'Opening…' : 'Manage billing'}
           </button>
           <p className="text-ink-soft mt-2 text-[13px]">
-            Change the card or the number of seats, see invoices, or cancel.
+            Change the card, see invoices, or cancel.
           </p>
         </div>
       )}
@@ -173,5 +178,138 @@ export default function BillingCard() {
         </div>
       )}
     </section>
+  )
+}
+
+/**
+ * The number of Pro seats, changed here rather than in Stripe's portal (E6d, E6f;
+ * M.D.'s note in 2.7). More is charged at once. Fewer than the people holding seats
+ * means some become observers first, and the owner picks who; an admin is told so.
+ */
+function Seats({ entitlements, teamId, price, busy, setBusy }) {
+  const { isOwner } = useTeam()
+  const current = entitlements.seatLimit
+  const held = entitlements.seatsHeld ?? entitlements.seatsUsed ?? 0
+  const [wanted, setWanted] = useState(current)
+  const [picking, setPicking] = useState(null) // the seat-holders to pick from, while picking
+  const [chosen, setChosen] = useState([])
+  const [note, setNote] = useState('')
+
+  useEffect(() => setWanted(current), [current])
+  const losing = Math.max(0, held - wanted)
+
+  const change = async () => {
+    setBusy('seats')
+    setNote('')
+    const { outcome, message } = await startUpgrade({ kind: 'seats', seats: wanted })
+    setBusy(null)
+    if (outcome === 'not-yet') setNote('Changing seats isn’t open yet.')
+    else if (outcome === 'refused') setNote(message)
+  }
+
+  const ask = async () => {
+    setNote('')
+    if (losing === 0) return change()
+    if (!isOwner) {
+      setNote(`${held} people hold seats. The owner takes seats away first, then the number can come down.`)
+      return
+    }
+    try {
+      const people = await listMembers(teamId)
+      setPicking(people.filter(p => p.hasSeat !== false))
+      setChosen([])
+    } catch (e) {
+      setNote(e.message)
+    }
+  }
+
+  const confirm = async () => {
+    setBusy('seats')
+    setNote('')
+    try {
+      for (const userId of chosen) await setMemberSeat(teamId, userId, false)
+      await refreshEntitlements()
+    } catch (e) {
+      setBusy(null)
+      setNote(e.message)
+      return
+    }
+    setPicking(null)
+    await change()
+  }
+
+  return (
+    <div className="mt-4" role="group" aria-label="Seats">
+      <p className="text-ink text-[14px] font-semibold">Seats</p>
+      <p className="text-ink-soft mt-0.5 text-[13px]">
+        {`${held} of ${current} held. Adding one is charged now for the rest of the month; one taken off is credited on the next invoice.`}
+      </p>
+      <div className="mt-2 flex flex-wrap items-end gap-3">
+        <input
+          type="number"
+          min="1"
+          max="200"
+          value={wanted}
+          onChange={e => {
+            setPicking(null)
+            setWanted(Math.max(1, Math.min(200, Number(e.target.value) || 1)))
+          }}
+          aria-label="Number of seats"
+          className="border-hair text-ink focus:border-navy w-24 rounded-lg border bg-white px-3 py-2 text-[14px] outline-none"
+        />
+        <button type="button" disabled={busy !== null || wanted === current} onClick={ask} className={QUIET}>
+          {busy === 'seats' ? 'Changing…' : 'Change seats'}
+        </button>
+        {price && wanted > current && (
+          <span className="text-ink-soft text-[13px]">{`${priceText(price * wanted)} a month from now on`}</span>
+        )}
+      </div>
+
+      {picking && (
+        <div className="border-hair mt-3 rounded-lg border p-3">
+          <p className="text-[13.5px] font-semibold">
+            {`Choose ${losing === 1 ? 'who becomes an observer' : `the ${losing} who become observers`}`}
+          </p>
+          <p className="text-ink-soft mt-0.5 text-[12.5px]">
+            They stay in the team and see its work, but change nothing until they’re given a seat again.
+          </p>
+          <ul className="m-0 mt-2 list-none space-y-1 p-0">
+            {picking.map(p => (
+              <li key={p.userId}>
+                <label className="flex items-center gap-2 text-[13.5px]">
+                  <input
+                    type="checkbox"
+                    checked={chosen.includes(p.userId)}
+                    onChange={e =>
+                      setChosen(list => (e.target.checked ? [...list, p.userId] : list.filter(id => id !== p.userId)))
+                    }
+                  />
+                  {p.email}
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy !== null || chosen.length !== losing}
+              onClick={confirm}
+              className={ACTION}
+            >
+              {`Make ${losing === 1 ? 'them an observer' : 'them observers'} and change to ${wanted}`}
+            </button>
+            <button type="button" onClick={() => setPicking(null)} className={QUIET}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {note && (
+        <div className="mt-3">
+          <Notice blocked title={note} />
+        </div>
+      )}
+    </div>
   )
 }

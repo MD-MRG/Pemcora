@@ -83,6 +83,24 @@ log('an invitation cancelled for want of seats: the plan\'s own words, naming th
 m = M.noticeEmail({ kind: 'invite_cancelled_no_seats', payload: { email: 'jane@example.com' }, teamName: 'Northpoint', appUrl: APP })
 log('…by the address alone when it has no name', m.text.startsWith('The invitation for jane@example.com was cancelled'))
 
+// E6f: seats and observers.
+m = M.noticeEmail({ kind: 'joined_as_observer', payload: { email: 'jane@example.com', name: 'Jane Smith', seats: 2 }, teamName: 'Northpoint', appUrl: APP })
+log('E6f: someone joining as an observer: who, why, what an observer is, and the Teams page',
+  m.subject === 'Jane Smith (jane@example.com) joined Northpoint as an observer'
+  && m.text.startsWith('Jane Smith (jane@example.com) joined Northpoint as an observer because all seats are taken.')
+  && /sees the team’s work but can’t change anything/.test(m.text) && m.text.includes(`Open Teams: ${APP}#/teams`), m.subject)
+m = M.noticeEmail({ kind: 'joined_as_observer', payload: { email: 'jo@example.com' }, teamName: 'Northpoint', appUrl: APP })
+log('E6f: …by the address alone when there\'s no name', m.text.startsWith('jo@example.com joined Northpoint as an observer'))
+m = M.noticeEmail({ kind: 'seats_reduced', payload: { seats: 1, observers: ['kim@example.com', 'lee@example.com'] }, teamName: 'Northpoint', appUrl: APP })
+log('E6f: seats reduced: how many now, nobody removed, and who are observers, listed',
+  m.text.startsWith('Northpoint has 1 seat now, fewer than the people holding them')
+  && m.text.includes('Nobody was removed.') && m.text.includes('Now observers:') && m.text.includes('- kim@example.com') && m.text.includes('- lee@example.com')
+  && m.text.includes(`Open Teams: ${APP}#/teams`), m.text.slice(0, 200))
+m = M.noticeEmail({ kind: 'seats_reduced', payload: {}, teamName: 'Northpoint', appUrl: APP })
+log('E6f: …with nothing said, still a sentence', m.text.startsWith('Northpoint has fewer seats now') && !m.text.includes('Now observers:'))
+m = M.noticeEmail({ kind: 'joined_as_observer', payload: { email: '<b>x</b>@y.z', name: 'A\nB' }, teamName: 'Northpoint', appUrl: APP })
+log('E6f: …a name and address typed by someone are one line and escaped', !m.html.includes('<b>x') && !m.subject.includes('\n'))
+
 m = M.noticeEmail({ kind: 'reminder_opt_out', payload: { label: 'smoke alarm check', address: '10 Smith St', suburb: 'Richmond', contact_name: 'Pat Lee', contact_email: 'pat@example.com' }, teamName: 'Northpoint', appUrl: APP })
 log('a client turning off reminders: who, which check, where',
   m.text.startsWith('Pat Lee said re-check reminders for the smoke alarm check at 10 Smith St, Richmond are no longer needed')

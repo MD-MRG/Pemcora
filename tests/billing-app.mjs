@@ -130,6 +130,13 @@ try {
               asked.push({ portal: t })
               return { url: 'https://billing.stripe.test/y' }
             },
+            changeSeats: async (t, seats) => {
+              asked.push({ seats: t, n: seats })
+              const a = answers.seats
+              if (a?.error) throw Object.assign(new Error(a.error), { code: a.code })
+              window.__plan = { ...window.__plan, seatLimit: seats }
+              return { seats }
+            },
           },
           go: u => went.push(u),
         }
@@ -148,8 +155,14 @@ try {
   r = await upgrade(PRO, { kind: 'pack', packId: 'av' }, { checkout: { added: ['av'] } })
   log('a pack, on Pro: the pack alone, added to the subscription', JSON.stringify(r.asked[0]?.ask) === JSON.stringify({ packs: ['av'] }) && r.res.outcome === 'added' && r.went.length === 0)
   log('…waits for the plan to show it, and says so', /AV maintenance and commissioning added\./.test(r.confirmation ?? ''), r.confirmation)
+  r = await upgrade(PRO, { kind: 'seats', seats: 4 }, {})
+  log('E6f: seats change in Pemcora, not the portal: 4, waited for and said',
+    r.res.outcome === 'added' && JSON.stringify(r.asked) === JSON.stringify([{ seats: TEAM, n: 4 }]) && r.went.length === 0
+    && /The team has 4 seats now\./.test(r.confirmation ?? ''), JSON.stringify(r))
   r = await upgrade(PRO, { kind: 'seats' }, {})
-  log('seats: the customer portal', r.res.outcome === 'redirect' && JSON.stringify(r.asked) === JSON.stringify([{ portal: TEAM }]) && r.went[0] === 'https://billing.stripe.test/y')
+  log('E6f: …with no number, it says where to choose one, and asks nothing', r.res.outcome === 'refused' && r.asked.length === 0 && /Plan and billing/.test(r.res.message))
+  r = await upgrade(PRO, { kind: 'seats', seats: 5 }, { seats: { error: 'The card was declined, so nothing was added. Update the card in Manage billing, then try again.', code: 'card_declined' } })
+  log('E6f: …a declined card says so, in its own words', r.res.outcome === 'refused' && /card was declined/.test(r.res.message))
   r = await upgrade(PRO, { kind: 'manage' }, {})
   log('managing: the customer portal', r.asked[0]?.portal === TEAM)
   r = await upgrade(PRO, { kind: 'pro' }, { checkout: { error: 'This team is on Pro already.', code: 'already_subscribed' } })

@@ -8,6 +8,7 @@ import {
   revokeInvite,
   updateTeam,
   setMemberRole,
+  setMemberSeat,
   removeMember,
   moveMember,
   deleteAccount,
@@ -52,6 +53,17 @@ function RoleBadge({ role }) {
   )
 }
 
+// A seat does field work; an observer reads only (E6e, M.D.'s note in 2.7).
+function SeatBadge({ seat }) {
+  return (
+    <span
+      className={`rounded-full border px-2 py-0.5 text-[11.5px] font-semibold ${seat ? 'border-pass/40 text-pass' : 'border-hair text-ink-soft'}`}
+    >
+      {seat ? 'Seat' : 'Observer'}
+    </span>
+  )
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // One team: its details, and the people it is still waiting on
 // ─────────────────────────────────────────────────────────────────────────────
@@ -62,6 +74,7 @@ function TeamCard({ team, active, onSwitch, onChanged, onProblem }) {
   const [description, setDescription] = useState(team.description)
   const [invites, setInvites] = useState(null)
   const [email, setEmail] = useState('')
+  const [asSeat, setAsSeat] = useState(true) // false: as an observer (E6f, Pro only)
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(null)
   const [copied, setCopied] = useState(false)
@@ -97,7 +110,7 @@ function TeamCard({ team, active, onSwitch, onChanged, onProblem }) {
     setBusy(true)
     setSent(null)
     try {
-      setSent(await sendInvite(team.id, email.trim()))
+      setSent(await sendInvite(team.id, email.trim(), { seat: asSeat }))
       setEmail('')
       setCopied(false)
       await loadInvites()
@@ -189,10 +202,24 @@ function TeamCard({ team, active, onSwitch, onChanged, onProblem }) {
                 <h4 className="text-[14px] font-bold">Invite someone</h4>
                 <p className="text-ink-soft mt-0.5 max-w-[62ch] text-[13px]">
                   They join as a member once they have created an account and confirmed the address.
-                  Invitations last a week; after that you send a new one.
+                  Invitations last a week; after that you send a new one. With a seat they do field
+                  work; an observer sees the team's work but changes nothing, and takes no seat
+                  (observers come with Pro).
                 </p>
 
                 <form onSubmit={invite} className="mt-3 flex flex-wrap items-end gap-2">
+                  <label className="block">
+                    <span className="text-ink-soft mb-1.5 block text-[12.5px] font-semibold">Joins</span>
+                    <select
+                      value={asSeat ? 'seat' : 'observer'}
+                      onChange={e => setAsSeat(e.target.value === 'seat')}
+                      aria-label="Joins with"
+                      className="border-hair min-h-[46px] rounded-lg border bg-white px-3 text-[14px]"
+                    >
+                      <option value="seat">With a seat</option>
+                      <option value="observer">As an observer</option>
+                    </select>
+                  </label>
                   <Field
                     label="Email"
                     type="email"
@@ -253,7 +280,10 @@ function TeamCard({ team, active, onSwitch, onChanged, onProblem }) {
                       >
                         <span className="min-w-0">
                           <b className="block truncate text-[13.5px]">{i.email}</b>
-                          <span className="text-ink-soft text-[12px]">{daysLeft(i.expiresAt)}</span>
+                          <span className="text-ink-soft text-[12px]">
+                            {i.seat === false ? 'As an observer · ' : ''}
+                            {daysLeft(i.expiresAt)}
+                          </span>
                         </span>
                         <button
                           type="button"
@@ -329,6 +359,27 @@ function MemberRow({ member, teams, isOwnerOf, isSelf, onChanged, onProblem }) {
             <RoleBadge role={member.role} />
           )}
         </td>
+        <td className="px-3 py-3 whitespace-nowrap">
+          <SeatBadge seat={member.hasSeat !== false} />
+          {/* The owner's alone, their own seat included (D13: a Free team's one seat can be given away). */}
+          {isOwnerOf && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                run(
+                  () => setMemberSeat(member.teamId, member.userId, member.hasSeat === false),
+                  onChanged,
+                  teams.find(t => t.id === member.teamId),
+                )
+              }
+              aria-label={`${member.hasSeat === false ? 'Give a seat to' : 'Take the seat from'} ${member.email} in ${member.teamName}`}
+              className="border-hair text-ink ml-2 min-h-[34px] rounded-lg border px-2.5 text-[12px] font-semibold hover:bg-slate-50 disabled:opacity-55"
+            >
+              {member.hasSeat === false ? 'Give a seat' : 'Take the seat'}
+            </button>
+          )}
+        </td>
         <td className="px-3 py-3 text-right whitespace-nowrap">
           {editable && (
             <>
@@ -359,7 +410,7 @@ function MemberRow({ member, teams, isOwnerOf, isSelf, onChanged, onProblem }) {
 
       {confirming === 'remove' && (
         <tr>
-          <td colSpan={4} className="p-0">
+          <td colSpan={5} className="p-0">
             <ConfirmDialog
               title={`Remove ${member.email} from ${member.teamName}?`}
               confirmLabel="Remove"
@@ -390,7 +441,7 @@ function MemberRow({ member, teams, isOwnerOf, isSelf, onChanged, onProblem }) {
 
       {confirming === 'delete' && (
         <tr>
-          <td colSpan={4} className="p-0">
+          <td colSpan={5} className="p-0">
             <ConfirmDialog
               title={`Delete ${member.email}?`}
               confirmLabel="Delete this account"
@@ -416,7 +467,7 @@ function MemberRow({ member, teams, isOwnerOf, isSelf, onChanged, onProblem }) {
 
       {confirming === 'move' && (
         <tr>
-          <td colSpan={4} className="p-0">
+          <td colSpan={5} className="p-0">
             <ConfirmDialog
               title={`Move ${member.email} to another team?`}
               confirmLabel="Move"
@@ -708,8 +759,9 @@ export default function Teams() {
       <section className="border-hair rounded-xl border bg-white p-6">
         <h2 className="text-[19px] font-bold tracking-[-.01em]">Accounts</h2>
         <p className="text-ink-soft mt-1 max-w-[62ch] text-[14px]">
-          Everyone in the teams you administer. Role, removal and moving are the owner's alone — an
-          admin sees the list but cannot change who is on it.
+          Everyone in the teams you administer. Role, seats, removal and moving are the owner's
+          alone — an admin sees the list but cannot change who is on it. With a seat, someone does
+          field work; an observer sees the team's work but changes nothing.
         </p>
 
         <div className="mt-4 -mx-2 overflow-x-auto">
@@ -719,6 +771,7 @@ export default function Teams() {
                 <th className="px-3 pb-2">Account</th>
                 <th className="px-3 pb-2">Team</th>
                 <th className="px-3 pb-2">Role</th>
+                <th className="px-3 pb-2">Seat</th>
                 <th className="px-3 pb-2" />
               </tr>
             </thead>

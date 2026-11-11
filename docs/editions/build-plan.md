@@ -2404,7 +2404,35 @@ run the test-mode checks again.
     the database refuses with the observer's words. `OwnChecks.jsx` has another session's
     change in progress, so it's left alone.
   - `tests/observers.mjs` (in `npm test`), 42 checks; the stand-in database refuses an
-    observer's start. 20 breaks made on purpose, all caught (three after tighter tests: the
+    observer's start.
+- How E6f-b came out:
+  - 0020 (still unapplied) replaces `all_members_overview()` with each member's `has_seat`.
+  - Teams page: the Accounts table has a Seat column (Seat or Observer); the owner gives or
+    takes a seat on each row, their own included (D13); an admin sees it and changes
+    nothing. A seat refused for want of one gets the sheet, which now offers "Add a seat":
+    one more than the plan has, through `billing`'s `seats` action, not the portal.
+  - Inviting asks "With a seat" or "As an observer"; an observer invitation says so in the
+    list. `sendInvite()` and `send-invite` pass `seat: false` only for an observer, so a
+    database or function without it is asked as before. `send-invite` needs deploying again
+    (`stripe.md` step 9).
+  - Settings → Plan and billing: "Seats: N of M held", the number to change, its monthly
+    price. More goes to `billing`'s `seats` action and the banner says when it shows.
+    Fewer than the people holding seats asks the owner to tick exactly that many to become
+    observers, takes their seats, then lowers the number; an admin is told the owner takes
+    seats away first. A comped team (unlimited) has nothing to change. Manage billing no
+    longer mentions seats.
+  - `startUpgrade({ kind: 'seats', seats })` changes them and waits for the plan; with no
+    number it says where to choose one.
+  - The notices `joined_as_observer` and `seats_reduced`, on the Teams page (linking to it)
+    and in `notify-admins`' emails.
+  - A pause in Stripe (E6c) shows "Billing for Pro is paused. Pro ends on [date] unless
+    it's resumed."; a cancellation ending Pro sooner says that instead.
+  - `tests/seats-app.mjs` (in `npm test`), 27 checks; `tests/notify-admins.mjs` 50; the seats
+    sheet and the `seats` intent in `tests/entitlements.mjs` and `tests/billing-app.mjs`
+    updated. 27 breaks made on purpose: 26 caught by the suites (one after a tighter test:
+    observers made before the seats come down), and `send-invite`'s seat checked by eye, as
+    nothing runs that function in Node. `npm test` 2227, with two suites that failed under
+    load passing alone; SQL suite 762. 20 breaks made on purpose, all caught (three after tighter tests: the
     room note's words, Delete on a report record, the line's tone). `npm test` 2169 with the
     one suite that timed out under load passing alone; SQL suite 760.
 

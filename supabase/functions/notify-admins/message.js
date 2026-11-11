@@ -97,6 +97,34 @@ export function noticeEmail({ kind, payload, teamName, openVisits = [], appUrl }
     lines = [`The invitation for ${who} was cancelled because all seats are taken.`]
     after = ['To invite them again, add a seat in Settings → Plan and billing, then invite them from the Teams page.']
     button = { label: 'Open Teams', link: `${app}#/teams` }
+  } else if (kind === 'joined_as_observer') {
+    // E6e: someone came in while every seat was taken (M.D.'s note in 2.7).
+    const email = oneLine(p.email, 120)
+    const name = oneLine(p.name, 60)
+    const who = name ? `${name}${email ? ` (${email})` : ''}` : email || 'Someone'
+    subject = `${who} joined ${team} as an observer`
+    heading = 'Someone joined as an observer'
+    lines = [
+      `${who} joined ${team} as an observer because all seats are taken.`,
+      'An observer sees the team’s work but can’t change anything.',
+    ]
+    after = ['To let them do field work, add a seat in Settings → Plan and billing, or give them one on the Teams page.']
+    button = { label: 'Open Teams', link: `${app}#/teams` }
+  } else if (kind === 'seats_reduced') {
+    // E6e: the plan's seats dropped below the people holding them.
+    const people = (Array.isArray(p.observers) ? p.observers : []).slice(0, 50).map(e => oneLine(e, 120)).filter(Boolean)
+    const seats = Number.isInteger(p.seats) ? p.seats : null
+    subject = `Fewer seats on ${team}: some members are observers now`
+    heading = 'Some members are observers now'
+    lines = [
+      `${team} has ${seats === null ? 'fewer seats' : `${seats} ${seats === 1 ? 'seat' : 'seats'}`} now, fewer than the people holding them, so the most recently seated are observers until they’re given a seat again. Nobody was removed.`,
+    ]
+    if (people.length) {
+      listIntro = 'Now observers:'
+      list = people
+    }
+    after = ['Rearrange who holds the seats on the Teams page, or add seats in Settings → Plan and billing.']
+    button = { label: 'Open Teams', link: `${app}#/teams` }
   } else if (kind === 'reminder_opt_out') {
     const what = oneLine(p.label, 80) || 'a check'
     const where = [oneLine(p.address, 80), oneLine(p.suburb, 40)].filter(Boolean).join(', ')
