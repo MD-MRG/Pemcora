@@ -92,6 +92,24 @@ log('a new subscription without the team yet: the Checkout\'s team, lower case',
 a = B.billingArgs(ev('customer.subscription.updated', { id: 'sub_1' }), { ...SUB, metadata: { team_id: 'not-a-team' } })
 log('a team id that isn\'t one goes as none (kept as unknown_team)', a.p_team_id === null)
 log('the customer as an object reads as its id', B.billingArgs(ev('invoice.paid', { subscription: 'sub_1' }), { ...SUB, customer: { id: 'cus_7' } }).p_customer_id === 'cus_7')
+// E6d, from the pre-E6 review (L3): a Payment Link sets client_reference_id from its own URL.
+a = B.billingArgs(ev('checkout.session.completed', { mode: 'subscription', subscription: 'sub_1', client_reference_id: TEAM }), { ...SUB, metadata: {} })
+log('E6d (L3): Checkout\'s client_reference_id alone never names the team (a Payment Link sets it from its URL)', a.p_team_id === null, JSON.stringify(a.p_team_id))
+a = B.billingArgs(ev('checkout.session.completed', { mode: 'subscription', subscription: 'sub_1', client_reference_id: '11111111-1111-4111-8111-111111111111', metadata: { team_id: TEAM } }), { ...SUB, metadata: {} })
+log('E6d (L3): …only our own metadata does, whatever client_reference_id says', a.p_team_id === TEAM)
+// E6d, paused (S1).
+a = B.billingArgs(ev('customer.subscription.updated', { id: 'sub_1' }), SUB)
+log('E6d (S1): not paused: p_paused false', a.p_paused === false)
+a = B.billingArgs(ev('customer.subscription.updated', { id: 'sub_1' }), { ...SUB, pause_collection: { behavior: 'void', resumes_at: null } })
+log('E6d (S1): pause_collection set (status still active): p_paused true', a.p_paused === true && a.p_status === 'active')
+a = B.billingArgs(ev('customer.subscription.updated', { id: 'sub_1' }), { ...SUB, status: 'paused' })
+log('E6d (S1): Stripe\'s own paused status: p_paused true', a.p_paused === true && a.p_status === 'paused')
+log('E6d (S1): pause_collection cleared (null) on resuming: p_paused false',
+  B.billingArgs(ev('customer.subscription.updated', { id: 'sub_1' }), { ...SUB, pause_collection: null }).p_paused === false)
+log('E6d: the arguments are exactly apply_billing()\'s parameters, p_paused included',
+  JSON.stringify(Object.keys(B.billingArgs(ev('invoice.paid', { subscription: 'sub_1' }), SUB))) === JSON.stringify([
+    'p_event_id', 'p_event_type', 'p_event_created', 'p_team_id', 'p_customer_id', 'p_subscription_id', 'p_status',
+    'p_seats', 'p_current_period_end', 'p_cancel_at', 'p_past_due_since', 'p_addon_packs', 'p_paused']))
 
 // ── index.ts, the handler ───────────────────────────────────────────────────
 const SOURCE = readFileSync(new URL('../supabase/functions/stripe-webhook/index.ts', import.meta.url), 'utf8')

@@ -14,8 +14,8 @@
  *     reported
  *   - --check makes nothing
  *   - the dashboard settings are checked: account in Australia and AUD, the
- *     customer portal (card, invoices, cancel at period end, seats on Pro only,
- *     no plan switching), the webhook endpoint with its six events
+ *     customer portal (card, invoices, cancel at period end, no seat changes,
+ *     no plan switching, no pausing: E6d), the webhook endpoint with its six events
  *   - a live key is refused unless asked for
  */
 import { readFileSync } from 'node:fs'
@@ -94,7 +94,9 @@ const PORTAL = {
     payment_method_update: { enabled: true },
     invoice_history: { enabled: true },
     subscription_cancel: { enabled: true, mode: 'at_period_end' },
-    subscription_update: { enabled: true, default_allowed_updates: ['quantity'], products: [{ product: 'prod_pro', prices: ['price_pro'] }] },
+    // Seats change in Pemcora (E6d): the portal updates nothing on a subscription.
+    subscription_update: { enabled: false, default_allowed_updates: [], products: [] },
+    subscription_pause: { enabled: false },
   },
 }
 const HOOK = { url: L.WEBHOOK_URL, status: 'enabled', enabled_events: L.WEBHOOK_EVENTS }
@@ -113,8 +115,14 @@ await broken({ account: { country: 'US', default_currency: 'aud' } }, /not Austr
 await broken({ account: { country: 'AU', default_currency: 'usd' } }, /not AUD/, 'a currency other than AUD is reported')
 await broken({ portal: null }, /No customer portal saved/, 'no customer portal is reported')
 await broken({ portal: { features: { ...PORTAL.features, subscription_cancel: { enabled: true, mode: 'immediately' } } } }, /end of the billing period/, 'cancelling straight away is reported')
-await broken({ portal: { features: { ...PORTAL.features, subscription_update: { enabled: true, default_allowed_updates: ['quantity'], products: [{ product: 'prod_other' }] } } } }, /Update quantities on, for the Pemcora Pro/, 'seats changeable on another product only is reported')
+await broken({ portal: { features: { ...PORTAL.features, subscription_update: { enabled: true, default_allowed_updates: ['quantity'], products: [{ product: 'prod_pro' }] } } } }, /Update quantities should be off/, 'E6d (H1): seats changeable in the portal are reported (they change in Pemcora)')
+await broken({ portal: { features: { ...PORTAL.features, subscription_update: { enabled: true, default_allowed_updates: ['quantity'], products: [{ product: 'prod_other' }] } } } }, /Update quantities should be off/, 'E6d (H1): …on any product')
 await broken({ portal: { features: { ...PORTAL.features, subscription_update: { enabled: true, default_allowed_updates: ['quantity', 'price'], products: [{ product: 'prod_pro' }] } } } }, /Switch plan should be off/, 'switching plans in the portal is reported')
+await broken({ portal: { features: { ...PORTAL.features, subscription_pause: { enabled: true } } } }, /Pause subscription should be off/, 'E6d (S1): pausing in the portal is reported')
+f = fakeStripe({ prices: PRO, portal: { features: { ...PORTAL.features, subscription_update: { enabled: false, default_allowed_updates: ['quantity'], products: [] } } }, hooks: [HOOK] })
+log('E6d: subscription updates switched off as a whole pass, whatever was ticked under them', (await L.checkSettings(f.stripe)).ok)
+f = fakeStripe({ prices: PRO, portal: { features: { ...PORTAL.features, subscription_pause: undefined } }, hooks: [HOOK] })
+log('E6d: a portal that doesn\'t mention pausing passes', (await L.checkSettings(f.stripe)).ok)
 await broken({ portal: { features: { ...PORTAL.features, payment_method_update: { enabled: false } } } }, /Payment methods/, 'no card updates in the portal is reported')
 await broken({ hooks: [] }, /No webhook endpoint/, 'no webhook endpoint is reported')
 await broken({ hooks: [{ ...HOOK, url: 'https://example.test/hook' }] }, /No webhook endpoint/, 'one at another address doesn\'t count')

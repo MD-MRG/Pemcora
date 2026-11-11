@@ -2276,6 +2276,33 @@ run the test-mode checks again.
   `stripe.md` step 4 and the tests change to match (seats from Settings, a pack charged at
   once, a declined card when adding, a pause made in the dashboard).
 - Node tests in `tests/stripe-webhook.mjs`, `tests/billing.mjs` and `tests/stripe-setup.mjs`.
+- How E6d came out (nothing deployed or run against Stripe):
+  - `stripe-webhook`: `teamIdOf()` reads only `metadata.team_id`; `isPaused()` (a
+    `pause_collection`, or Stripe's `paused`) goes to `apply_billing()` as `p_paused`, so the
+    arguments match 0015's one shape exactly (tested).
+  - `billing` asks `team_entitlements()` whether the team is Pro, and reads `status` and
+    `paused_until`. A pack added to a live subscription is refused while overdue (`past_due`),
+    paused (`paused`) or not Pro (`not_pro`); otherwise it's charged at once
+    (`always_invoice`, `error_if_incomplete`). A declined card answers 402 `card_declined`, in
+    plain words, with nothing added.
+  - The `seats` action reads the Pro item fresh from Stripe and changes its quantity. More:
+    charged at once, refused while overdue, paused or not Pro. Fewer: refused below members
+    plus open invitations (`seats_in_use`) until E6e counts seat-holders instead; credited on
+    the next invoice, allowed while overdue since it only lowers the bill. Same number,
+    comped, no subscription or no Pro item: refused by name. A double tap within the minute
+    changes it once.
+  - Checkout with seats for a team already paying now answers `use_seats` rather than
+    `use_portal`. The app still sends "seats" to the portal until E6f wires the new action.
+  - L4: `limits.js`. The price list is kept 5 minutes (a refusal isn't kept), and Checkout
+    uses the same list. Calls are capped at 10 a minute per team, counted only after the
+    owner-or-admin check so an outsider can't use up a team's calls, and 30 a minute per login.
+    Each running copy of the function counts on its own.
+  - `stripe-setup --check` now requires the portal's Update quantities and Pause off.
+    `stripe.md`: step 4, how seats and additions work, statuses, tests 2, 3, 8 and 9, known
+    limits, and question 3 answered.
+  - Tests: webhook 58 (7 new), billing 94 (43 new), stripe-setup 38 (4 new). 30 breaks made
+    on purpose, all caught (one needed a new test: the team cap counted before the admin
+    check).
 
 ##### E6e. Observers in the database (0020)
 

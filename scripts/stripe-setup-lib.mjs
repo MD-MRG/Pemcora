@@ -106,7 +106,6 @@ export async function checkSettings(stripe) {
   if (account?.default_currency !== CURRENCY) bad(`The account's currency is ${account?.default_currency ?? '?'}, not AUD.`)
   else lines.push('✓ Currency AUD')
 
-  const pro = (await stripe(`prices?active=true&lookup_keys[]=pro_seat_monthly`))?.data?.[0]
   const portal = (await stripe('billing_portal/configurations?is_default=true&active=true'))?.data?.[0]
   if (!portal) {
     bad('No customer portal saved yet: Settings → Billing → Customer portal, then Save.')
@@ -118,13 +117,18 @@ export async function checkSettings(stripe) {
     if (!f.subscription_cancel?.enabled || f.subscription_cancel?.mode !== 'at_period_end') {
       bad('Customer portal: Cancel subscription on, cancelling at the end of the billing period.')
     }
+    // Seats change in Pemcora, charged at once, after the owner picks who loses
+    // a seat (E6d, M.D.'s note in 2.7): the portal changes no quantities.
     const update = f.subscription_update ?? {}
-    const allowsPro = (update.products ?? []).some(p => p.product === (typeof pro?.product === 'string' ? pro.product : pro?.product?.id))
-    if (!update.enabled || !(update.default_allowed_updates ?? []).includes('quantity') || !allowsPro) {
-      bad('Customer portal: Update quantities on, for the Pemcora Pro product (so teams can change seats).')
+    const allowed = update.enabled ? update.default_allowed_updates ?? [] : []
+    if (allowed.includes('quantity')) {
+      bad('Customer portal: Update quantities should be off (seats change in Pemcora, in Plan and billing).')
     }
-    if ((update.default_allowed_updates ?? []).includes('price')) {
+    if (allowed.includes('price')) {
       bad('Customer portal: Switch plan should be off (Pro and packs are bought through the app).')
+    }
+    if (f.subscription_pause?.enabled) {
+      bad('Customer portal: Pause subscription should be off.')
     }
     if (lines.length === before) lines.push('✓ Customer portal')
   }

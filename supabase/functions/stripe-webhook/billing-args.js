@@ -70,14 +70,29 @@ export function readItems(subscription) {
   return { seats, packs: packs.sort(), periodEnd }
 }
 
-/** The team a subscription belongs to: put there by `billing` (E1c) when it made the Checkout. */
+/**
+ * The team a subscription belongs to: put there by `billing` (E1c) when it made
+ * the Checkout, as metadata, on the subscription and on the session.
+ *
+ * Never Checkout's client_reference_id (E6c review, L3): a Stripe Payment Link
+ * or pricing table takes it from its own URL, so anyone could pay and attach a
+ * subscription to any team. Only metadata, which only our server sets, counts.
+ */
 export function teamIdOf(event, subscription) {
   const fromSub = subscription?.metadata?.team_id
   if (fromSub) return fromSub
   const o = event?.data?.object ?? {}
-  if (event?.type === 'checkout.session.completed') return o.metadata?.team_id || o.client_reference_id || null
+  if (event?.type === 'checkout.session.completed') return o.metadata?.team_id || null
   return null
 }
+
+/**
+ * Paused in Stripe (E6d, M.D.'s note in 2.6): pause_collection set, which
+ * leaves the status 'active', or Stripe's own 'paused' status. apply_billing()
+ * keeps Pro until the end of the period it was paused in.
+ */
+export const isPaused = subscription =>
+  Boolean(subscription?.pause_collection) || subscription?.status === 'paused'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -103,5 +118,6 @@ export function billingArgs(event, subscription) {
     // earliest, and clears it once the status isn't past_due.
     p_past_due_since: event.type === 'invoice.payment_failed' ? isoFrom(event.created) : null,
     p_addon_packs: packs,
+    p_paused: isPaused(subscription),
   }
 }

@@ -12,8 +12,11 @@ E4 is built: the day 0, 3 and 6 "payment didn't go through" notices, in the same
 "Update the card" on the banner for owners and admins. E5a is built: migration
 `supabase/migrations/0017_notice_emails.sql`, which every 5 minutes hands the notices to the
 `notify-admins` function to email, **not applied yet**. E5b is built: `notify-admins`, tested
-in Node, **not deployed yet**. E5c is built: the Teams page lists the notices, with Dismiss. This page is kept up to
-date as each step lands. Nothing here is switched on: `app_settings.enforce_limits` stays
+in Node, **not deployed yet**. E5c is built: the Teams page lists the notices, with Dismiss.
+E6c and E6d (11 November) build the pre-E6 security review's fixes: add-ons follow Pro, a
+pause in Stripe ends Pro at the end of that period, packs and seats are charged at once, seats
+change in Pemcora rather than the portal, and the webhook trusts only the team id Pemcora
+sets. This page is kept up to date as each step lands. Nothing here is switched on: `app_settings.enforce_limits` stays
 `false` until E6.
 
 ---
@@ -73,17 +76,34 @@ from the database, as it does today.
 used for this. `billing` adds the pack to the team's existing subscription instead, and
 Stripe sends `customer.subscription.updated`, which follows steps 7 to 9.
 
-## Changing things later: the customer portal
+**Additions are charged at once (M.D., 11 November).** A team has one billing date, the day
+its subscription started. A pack or seat added later is charged straight away, pro rata for
+the rest of that month, then renews with everything else on the team's date. If the card is
+declined, nothing is added: the app says the card was declined. Nothing can be added while a
+payment is overdue, while billing is paused, or while the team isn't Pro. Example: Pro with 1
+seat on 2 March is A$29 on 2 March; a second seat on 8 March is about A$23.39 on 8 March; from
+2 April both seats are A$58 together.
 
-"Manage billing" (owners and admins) calls `billing`, which asks Stripe for a portal page for
-the team's customer. There they can:
+## Changing things later
+
+**Seats: in Pemcora** (Settings → Plan and billing, E6f; the `seats` action of `billing`).
+More seats are charged at once, as above. Fewer goes no lower than the people holding seats
+and invited to one: the owner first picks who loses a seat (2.7 of the plan), and the rest of
+the month is credited on the next invoice. The portal doesn't change seats: that's how a team
+could otherwise lower its seats after people joined and keep them all on Pro.
+
+**Everything else: the customer portal.** "Manage billing" (owners and admins) calls
+`billing`, which asks Stripe for a portal page for the team's customer. There they can:
 
 - update the card;
-- change the number of seats;
 - cancel, which always takes effect at the end of the paid month;
 - see and download invoices.
 
 Each change sends `customer.subscription.updated`, and the webhook applies it as above.
+
+**Paused in Stripe.** The portal doesn't offer pausing, but you can pause a subscription in
+Stripe's dashboard (**Pause payment collection**). The team then shows as Paused and stays Pro
+until the end of the period it was paused in, then is Free. Resuming makes it active again.
 
 ## When a card is declined
 
@@ -143,9 +163,16 @@ Stripe, so `apply_billing()` always gets the whole current picture.
 | `invoice.paid` | A payment went through (each month, or after a decline) | Status active; past due cleared |
 
 How Stripe's statuses map: `active` and `trialing` are Pro; `past_due` is Pro for 7 days;
-anything else (`canceled`, `unpaid`, `incomplete`, `incomplete_expired`, `paused`, or a status
-Stripe adds later) is Free. A subscription with no Pro seats in it is Free too, since add-ons
-need Pro (D2) and empty seats would mean unlimited.
+paused (Stripe's `paused`, or `active` with payment collection paused) is Pro until the end of
+the period it was paused in; anything else (`canceled`, `unpaid`, `incomplete`,
+`incomplete_expired`, or a status Stripe adds later) is Free. A subscription with no Pro seats
+in it is Free too, since add-ons need Pro (D2) and empty seats would mean unlimited. Add-on
+packs follow Pro: a team that isn't Pro (past day 7 of a declined card, say) loses them at the
+next event, and can't start a visit under one meanwhile.
+
+`canceled` and `incomplete_expired` are final: once one of them has applied, anything later
+about that subscription changes nothing (kept as `older`), so a delayed message can't bring an
+ended subscription back.
 
 ## Twice, late, or out of order
 
@@ -299,10 +326,11 @@ mistake.
 2. **Payment methods:** on (customers can update their card).
 3. **Invoice history** (**Invoice history visible**): on.
 4. **Subscriptions:**
-   - **Update quantities:** on. Under its products, add **Pemcora Pro** only (this is how a
-     team changes its seats).
+   - **Update quantities:** off. Seats change in Pemcora, charged at once, once the owner has
+     picked who loses a seat (E6d).
    - **Switch plan:** off. Pro and packs are bought through the app.
-   - **Prorate subscription updates:** on, charged on the next invoice (as for packs).
+   - **Pause subscription:** off, if it's offered.
+   - With both off, the whole **Customers can update subscriptions** switch can be off.
 5. **Cancellations:**
    - **Cancel subscription:** on.
    - When to cancel: **At the end of the billing period** (not immediately).
@@ -494,9 +522,11 @@ happens in one place.
    "You're on Pro." In Stripe: **Customers** has the payer, with
    a subscription for Pemcora Pro × the seats.
 2. **A pack on Pro.** Settings → Plan and billing → add a pack. No Checkout this time: it's
-   added to the subscription, and the app says so once the plan shows it.
-3. **Seats.** **Manage billing** → the portal → change the quantity. Back in the app, the
-   seats follow.
+   added to the subscription and charged at once (Stripe → the customer → **Invoices** has a
+   new paid invoice for the rest of the month), and the app says so once the plan shows it.
+3. **Seats.** Settings → Plan and billing → change the number of seats (built in E6f). More is
+   charged at once, as above. Fewer than the people holding seats is refused until the owner
+   takes seats away on the Teams page. **Manage billing** → the portal offers no seat change.
 4. **A declined card at Checkout.** A second test team, card `…9995`: Checkout says it's
    declined, nothing changes in the app. Then **Cancel** on Checkout: the app says nothing was
    charged.
@@ -518,6 +548,12 @@ happens in one place.
       moves to Free, its add-on packs removed.
    5. **Finish simulation** deletes that customer and subscription from the sandbox: only do
       it for a throwaway team.
+8. **Adding with a declined card.** A team on Pro: Manage billing → change the card to
+   `4000 0000 0000 0341` (it's accepted for saving), then add a pack, or a seat. The app says
+   the card was declined, and nothing is added: no new item on the subscription in Stripe.
+9. **Paused.** In Stripe, the team's subscription → **Actions → Pause payment collection**.
+   The app shows the team as Paused with the date Pro ends (E6f), and Pro carries on until
+   then. **Resume payment collection** in Stripe makes it active again.
 
 **Checking what happened:**
 
@@ -569,20 +605,23 @@ team Pro, which is how the whole loop gets tested before the limits matter.
 | E3, E4a: migration 0016, "Pro ends" and "payment didn't go through" notices every hour | Applies 0016 in the SQL editor (setup step 8) |
 | E4b: "Update the card" on the banner | Tests it with card `4000 0000 0000 0341` (testing, step 7) |
 | E5: notices emailed every 5 minutes (0017, `notify-admins`), and listed on the Teams page | Applies 0017, sets `NOTIFY_ADMINS_SECRET`, deploys `notify-admins` (setup steps 8 and 9) |
+| E6c, E6d: the review's fixes (0015, 0016, 0019 changed; `stripe-webhook` and `billing` changed) | The portal with **Update quantities** off (setup step 4); tests 8 and 9 |
 
 ## Known limits
 
-- Between day 7 of a declined card and Stripe ending the subscription, the team is Free but
-  still holds its add-on packs: the database removes them when Stripe says the subscription
-  has ended. With retries set to finish within 7 days, that's hours.
+- Between day 7 of a declined card and Stripe's next event, the team is Free and its add-on
+  rows are still there, but no visit can start under one (E6c); the next event removes them.
 - A second subscription paid by mistake (two tabs) is charged by Stripe but ignored by
   Pemcora. Refund and cancel it in Stripe; the query above shows it.
+- `billing` caps calls that reach Stripe at 10 a minute per team and 30 a minute per login,
+  and keeps the price list for 5 minutes. Each running copy of the function counts on its own,
+  so the caps are rough, which is enough to stop one account's loop.
 
 ## Questions for M.D.
 
 1. **GST:** answered (9 November): not registered. See "Products and prices".
 2. **Comped teams and packs:** can a comped team (your own) buy a $15 pack without paying for
    Pro seats? Built as suggested in E1c: yes, since it already has Pro. Say if not.
-3. **Adding a pack mid-month to a team on Pro:** charged pro rata on the next invoice
-   (Stripe's default), or straight away? Built as suggested in E1c: on the next invoice. Say if
-   not.
+3. **Adding a pack mid-month to a team on Pro:** answered (11 November, after the pre-E6
+   review): charged straight away, pro rata, and only if the card pays; seats the same. Built
+   in E6d.
