@@ -386,7 +386,8 @@ mistake.
 1. Supabase dashboard → the Pemcora project → **Edge Functions → Secrets**.
 2. **Add new secret:** name `STRIPE_SECRET_KEY`, value the `sk_test_` key from step 2.
 3. **Add new secret:** name `STRIPE_WEBHOOK_SECRET`, value the `whsec_` secret from step 6.
-4. **Save.** `INVITE_APP_URL` is already there (from D2): it's where Stripe sends people back.
+4. **Save.** `INVITE_APP_URL`, where Stripe sends people back, is added in step 9 with the email
+   secrets.
 5. Optional: `STRIPE_API_VERSION` pins the API version both functions use (for example
    `2025-03-31.basil`). Without it they use the account's own version, which is fine.
 
@@ -472,7 +473,26 @@ First, give `notify-admins` the secret 0017 made, so it knows the calls are Cron
 2. Copy the long value it shows. **Edge Functions → Secrets → Add new secret**: name
    `NOTIFY_ADMINS_SECRET`, value the one you copied. **Save**. It's there only so Cron's calls
    are let in; keep it out of everything else, like the other keys.
-3. `RESEND_API_KEY`, `INVITE_FROM` and `INVITE_APP_URL` are already set (from send-invite).
+3. The email secrets. `notify-admins` sends through Resend, as `send-invite` and
+   `deliver-report` do. Until these three are set, none of the three functions emails anything:
+   invitations and sent reports fall back to a link to copy, and notices wait. Check **Edge
+   Functions → Secrets** first; add whichever are missing:
+   1. **Resend:** sign in at resend.com (the free plan is enough).
+      - **To test now:** send from `onboarding@resend.dev`. Resend then delivers only to the
+        address you signed up to Resend with, which is enough to see the test notice below if
+        that's also your Pemcora email.
+      - **Before going live:** **Domains → Add domain**, a domain you own; add the DNS records it
+        shows at your domain provider, then **Verify**. Then any address on that domain can send.
+   2. **API Keys → Create API key**, permission **Sending access**. Copy it: it starts `re_`.
+   3. **Edge Functions → Secrets → Add new secret**, one at a time, then **Save**:
+      - `RESEND_API_KEY`: the `re_…` key.
+      - `INVITE_FROM`: `Pemcora <onboarding@resend.dev>` to test, or
+        `Pemcora <noreply@your-domain>` once the domain is verified.
+      - `INVITE_APP_URL`: `https://md-mrg.github.io/pemcora/`, with the slash at the end. It's
+        where Stripe sends people back, and the address the emails link to.
+   4. While you're there, check that `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (step 7)
+      are in the list too. Without them `billing` says billing isn't set up and the webhook
+      refuses every event.
 
 The Supabase CLI isn't installed, so through `npx`. Log in once (it opens a browser):
 
