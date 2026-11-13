@@ -488,7 +488,8 @@ First, give `notify-admins` the secret 0017 made, so it knows the calls are Cron
       - `RESEND_API_KEY`: the `re_…` key.
       - `INVITE_FROM`: `Pemcora <onboarding@resend.dev>` to test, or
         `Pemcora <noreply@your-domain>` once the domain is verified.
-      - `INVITE_APP_URL`: `https://md-mrg.github.io/pemcora/`, with the slash at the end. It's
+      - `INVITE_APP_URL`: `https://md-mrg.github.io/Pemcora/`, with a capital P (GitHub Pages
+        addresses are case-sensitive, and `/pemcora/` is a 404) and the slash at the end. It's
         where Stripe sends people back, and the address the emails link to.
    4. While you're there, check that `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (step 7)
       are in the list too. Without them `billing` says billing isn't set up and the webhook
