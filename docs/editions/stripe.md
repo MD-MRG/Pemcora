@@ -350,8 +350,12 @@ mistake.
 
 1. **Settings → Billing → Revenue recovery → Retries** (older dashboards: **Settings →
    Billing → Subscriptions and emails**).
-2. **Smart Retries:** on, retrying for **1 week**.
-3. **If all retries for a payment fail:** **Cancel the subscription**.
+2. **Custom retries** (not Smart Retries), **1, 3 and 1 days** after the previous attempt: the
+   card is tried again on days 1, 4 and 5 after the first failure (M.D., 16 November; set in
+   live on 15 November and copied to the sandbox). When the first renewal attempt fails: leave
+   the subscription **past due**.
+3. **If all retries for a payment fail:** **Cancel the subscription**. So a card that never pays
+   ends Pro on day 5, two days before the 7-day deadline the app shows (see Known limits).
 4. **Revenue recovery → Emails** (or **Customer emails**): turn on the email Stripe sends when
    a card payment fails, with its link to update the card. E4 adds Pemcora's own emails to
    owners and admins on top.
@@ -667,6 +671,13 @@ team Pro, which is how the whole loop gets tested before the limits matter.
 
 ## Known limits
 
+- **A declined card ends on day 5, not day 7** (M.D.'s choice of retries, 16 November). The
+  banner says to update the card within 7 days, and owners and admins get the reminders of
+  day 0 and day 3, but Stripe's last retry is on day 5 and, when it fails, Stripe cancels the
+  subscription. The team is then Free (the database's 7 days only ever ends Pro earlier, never
+  later), the banner goes, and the day-6 reminder never sends. A card updated on day 1 to 5 is
+  charged at the next retry and Pro carries on. To give the full 7 days, set the retries to 1,
+  5 and 1 days (days 1, 6 and 7).
 - Between day 7 of a declined card and Stripe's next event, the team is Free and its add-on
   rows are still there, but no visit can start under one (E6c); the next event removes them.
 - A second subscription paid by mistake (two tabs) is charged by Stripe but ignored by
