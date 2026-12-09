@@ -168,6 +168,30 @@ are applied to the live project, and `stripe-webhook`, `billing`, `notify-admins
   `--check`: every line ✓, plus the two `?` lines (retries, payment methods) checked by eye.
 - Next: `stripe.md` "Testing in test mode", tests 1 to 10, from the branch with `npm run dev`.
 
+**Test run, started 9 December** (`stripe.md` "Testing in test mode").
+- At first the app said "Paying for Pro isn't open yet": `billing` logged `STRIPE_SECRET_KEY
+  is not set`, because the step 7 secrets hadn't been saved. M.D. added both; `billing` has
+  answered 200 since.
+- Test teams: the teams M.D.'s accounts already had are comped Pro or share one name, so the
+  tests use new throwaway teams called **Billing test 1**, 2 and so on.
+- **Test 1 (Pro) passed** on Billing test 1: Pro, 1 seat, a Stripe customer and subscription,
+  `checkout.session.completed`, `customer.subscription.created` and `invoice.paid` applied,
+  webhook 200.
+- **No add-on is on sale yet.** The three electrical packs are `proposed` (an electrician
+  hasn't checked them), so the app offers none and the pack tests (2, 5, the pack half of 8,
+  and 6's "add-ons go") can't run as written. M.D. chose a local-only switch: for those tests,
+  `proposed: false` in `src/data/packs/vic_rental.js` in the working copy, **never committed**,
+  and put back after each sitting. It was put back on 9 December.
+- **Test 2 (a pack on Pro) passed**, with the switch: no Checkout, "Victorian rental safety
+  checks added.", `vic_rental` held as an add-on, `invoice.paid` and
+  `customer.subscription.updated` applied, webhook 200.
+- **To settle before go-live:** `billing` sells any pack that has a Stripe price, and the script
+  made prices for all four, the three proposed packs included. The app never offers them, but a
+  hand-made request could buy one and get an unchecked list. Either leave proposed packs out of
+  live Stripe, or have `billing` refuse them.
+- Next: test 3 (seats) on Billing test 1. Test 10: ask M.D. whether Checkout in test 1 offered
+  only a card. Tests 4 and 7 need more throwaway teams.
+
 1. **New sandbox.** The sandbox M.D. made on 14 Nov was created before the live settings, so it
    lacks them. Create a new one, **Pemcora development**, with **Copy live account to sandbox**
    on and the API version inherited, then delete the old one (Manage sandboxes → ⋯ → Delete;
