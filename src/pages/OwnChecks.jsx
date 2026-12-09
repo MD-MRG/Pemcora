@@ -136,6 +136,9 @@ export function OwnCheckActions({ check, teamId, canKeepCertificates, onChanged 
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [askRemove, setAskRemove] = useState(false)
+  // A date before the one already recorded would pull the due date back and
+  // lose the later one, so it's refused (M.D., 9 Nov). The same day is fine.
+  const before = doneOn && check.lastDoneOn && doneOn < check.lastDoneOn
 
   const run = async (work, fallback) => {
     setBusy(true)
@@ -166,6 +169,7 @@ export function OwnCheckActions({ check, teamId, canKeepCertificates, onChanged 
           <>
             <input
               type="date"
+              min={check.lastDoneOn ?? undefined}
               max={today()}
               value={doneOn}
               onChange={e => setDoneOn(e.target.value)}
@@ -174,7 +178,7 @@ export function OwnCheckActions({ check, teamId, canKeepCertificates, onChanged 
             />
             <button
               type="button"
-              disabled={busy || !doneOn || doneOn > today()}
+              disabled={busy || !doneOn || doneOn > today() || before}
               onClick={() =>
                 run(
                   () => recordCheckDone(check.id, doneOn).then(() => setDoneOn(null)),
@@ -242,6 +246,12 @@ export function OwnCheckActions({ check, teamId, canKeepCertificates, onChanged 
           Remove
         </button>
       </div>
+      {before && (
+        <p className="text-fail text-[12.5px]">
+          It was last done {check.lastDone}. Pick that day or a later one. To fix a wrong date,
+          remove the check and add it again.
+        </p>
+      )}
       {problem && <Notice blocked title={problem} />}
 
       {askRemove && (

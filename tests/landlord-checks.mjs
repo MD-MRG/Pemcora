@@ -190,6 +190,13 @@ try {
 
     // Done again.
     await smith().getByRole('button', { name: 'Record Gas check as done' }).click()
+    const patchesBefore = calls('/rest/v1/compliance_items', 'PATCH').length
+    await smith().getByLabel('When Gas check was done').fill('2025-01-01')
+    log('a date before the one it was last done is refused in words',
+      await until(async () => /It was last done 15 March 2025\. Pick that day or a later one\./.test(await smith().textContent())))
+    log('…and can\'t be saved', (await smith().getByRole('button', { name: 'Save', exact: true }).isDisabled()) && calls('/rest/v1/compliance_items', 'PATCH').length === patchesBefore)
+    await smith().getByLabel('When Gas check was done').fill('2025-03-15')
+    log('…the same day is fine', !(await smith().getByRole('button', { name: 'Save', exact: true }).isDisabled()) && !/Pick that day/.test(await smith().textContent()))
     await smith().getByLabel('When Gas check was done').fill('2026-11-01')
     await smith().getByRole('button', { name: 'Save', exact: true }).click()
     log('done again, it moves on', await until(async () => /Gas checkDue 1 November 2028 · last done 1 November 2026/.test(await smith().textContent())))

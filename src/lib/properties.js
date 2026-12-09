@@ -58,6 +58,8 @@ export function propertyCards(
       intervalMonths: item.interval_months,
       nextDue: longDate(dayOf(item.next_due_on)),
       lastDone: longDate(dayOf(item.last_done_on)),
+      // As YYYY-MM-DD: "Done again" can't go back before it.
+      lastDoneOn: dayOf(item.last_done_on),
       state,
       hasCertificate: Boolean(item.evidence_path),
       evidencePath: item.evidence_path ?? null,
