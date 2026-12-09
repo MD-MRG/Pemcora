@@ -133,11 +133,11 @@ add at Crazy Domains.
 | Topic | `stripe.md` says | Set in the Dashboard | Suggested |
 |---|---|---|---|
 | Retries | Custom retries 1, 3, 1 days (days 1, 4, 5), since 16 Nov | Same | **Settled 16 Nov:** M.D. kept the Dashboard's setting, and `stripe.md` step 5 and Known limits were changed to match (f3ade21). A card that never pays ends Pro on day 5 |
-| Where setup happens | Test mode or sandbox first, then repeat in live | Account-wide settings done in **live** first, so a new sandbox copies them | Fine; the sandbox steps are now shorter (section 5) |
-| Products and prices | Made by `scripts/stripe-setup.mjs` (A$29 Pro per seat, A$15 per pack) | None made yet | Use the script in the sandbox. The claude.ai guide's Part 4 (by hand, placeholder prices) is superseded |
-| Webhook events | Six events | None yet | Use the six in `stripe.md`. The claude.ai guide also listed `invoice.payment_action_required`; add it only if the webhook handles it |
-| Secret names | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | None yet | Use `stripe.md`'s names. The guide's `STRIPE_WEBHOOK_SIGNING_SECRET` is superseded |
-| Which Supabase project the sandbox writes to | The one Pemcora project (limits are off until E6) | — | The guide suggested a separate staging project. Ask M.D. which; `stripe.md`'s way works because `enforce_limits` is off |
+| Where setup happens | Test mode or sandbox first, then repeat in live | Account-wide settings done in **live** first, so a new sandbox copies them | Fine, but the copy is partial: check every setting by eye (section 5) |
+| Products and prices | Made by `scripts/stripe-setup.mjs` (A$29 Pro per seat, A$15 per pack) | Made by the script in the sandbox, 9 Dec | Matches. The claude.ai guide's Part 4 (by hand, placeholder prices) is superseded |
+| Webhook events | Six events | The six, in the sandbox, 9 Dec | Matches. `invoice.payment_action_required` left out: the webhook doesn't handle it |
+| Secret names | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Set in Supabase from the sandbox, 9 Dec | Matches. The guide's `STRIPE_WEBHOOK_SIGNING_SECRET` is superseded |
+| Which Supabase project the sandbox writes to | The one Pemcora project (limits are off until E6) | The one Pemcora project | **Settled 9 Dec:** M.D. set the sandbox's secrets there, as `stripe.md` says. Test with throwaway teams: a team made Pro in the sandbox stays in the live data |
 | Failed-payment emails | Stripe's email plus Pemcora's own (E4) | Stripe's email on | Matches |
 | Portal | Card, invoices, cancel at period end; no seat changes | Same | Matches |
 | GST | Not registered; prices tax-inclusive; no Stripe Tax | Same | Matches |
@@ -148,8 +148,25 @@ add at Crazy Domains.
 are applied to the live project, and `stripe-webhook`, `billing`, `notify-admins` and
 `send-invite` are deployed. A read-only check on 9 December confirmed this, with
 `enforce_limits` still false and no Stripe event received yet. The step 7 secrets
-(`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`) were not in Supabase on 15 November. Part 3
-stopped at item 1 below, creating the sandbox.
+(`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`) were not in Supabase on 15 November.
+
+**Items 1 to 3 done on 9 December.**
+- Sandbox **Pemcora development** made with the live account copied in; the old **Pemcora
+  sandbox** (`acct_1UaezD0nT6wOwrdD`, made 14 Nov, Stripe's default branding) checked empty
+  and deleted. **Test mode** is Stripe's built-in one, listed with the sandboxes; it was left
+  alone.
+- The copy missed several settings; M.D. corrected them by hand: the brand colours, the
+  retries, "if a recurring payment is incomplete for" (15 days → 7, cancel), the invoice tax
+  ID (default → AU ABN) and the tax head office address (never copied). "Invoice status if a
+  payment is incomplete for" was 15 days, leave as-is; 7 was advised to match live, though
+  with "leave as-is" the number changes nothing. The icon, payment methods, failed-payment
+  emails and customer portal came across right; the portal was saved once.
+- `stripe.md` steps 2, 3, 6, 7 and 10: products and prices made by the script; webhook
+  endpoint **Pemcora billing** (Snapshot, the six events) to the `stripe-webhook` URL;
+  `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` set in Supabase from this sandbox;
+  `INVITE_APP_URL` checked by its digest (`3aa9a9ed…` = `https://md-mrg.github.io/Pemcora/`).
+  `--check`: every line ✓, plus the two `?` lines (retries, payment methods) checked by eye.
+- Next: `stripe.md` "Testing in test mode", tests 1 to 10, from the branch with `npm run dev`.
 
 1. **New sandbox.** The sandbox M.D. made on 14 Nov was created before the live settings, so it
    lacks them. Create a new one, **Pemcora development**, with **Copy live account to sandbox**
