@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase.js'
 import * as api from '../lib/api.js'
 import { prefs } from '../lib/prefs.js'
+import { teamToOpen } from '../lib/entitlements.js'
 import { isNetworkFailure } from '../lib/saveErrors.js'
 import { useAuth } from './auth.js'
 import { TeamContext } from './team.js'
@@ -28,7 +29,7 @@ export function TeamProvider({ children }) {
   // and back, in the middle of whatever someone was doing.
   const userId = session?.user?.id ?? null
   const [teams, setTeams] = useState([])
-  const [activeId, setActiveId] = useState(() => prefs.getActiveTeam())
+  const [activeId, setActiveId] = useState(() => teamToOpen())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 

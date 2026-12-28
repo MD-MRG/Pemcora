@@ -367,6 +367,29 @@ export async function waitForPlan(ready, { tries = 12, every = 1500 } = {}) {
 
 const deps = { api, go: url => window.location.assign(url) }
 
+/** Off to Stripe's Checkout, remembering which team it's for: it needn't be the one
+ *  the app is working in (a team just made, or a full one someone is moving into). */
+function toCheckout(teamId, url, use) {
+  prefs.setPayingTeam(teamId)
+  use.go(url)
+}
+
+const billingWord = loc => {
+  const word = new URLSearchParams(loc.search).get('billing')
+  return word === 'done' || word === 'cancelled' ? word : null
+}
+
+/**
+ * The team the app opens on: the one this device was working in or, back from
+ * Checkout, the one that was being paid for. Otherwise handleBillingReturn() would
+ * wait for Pro on a team nobody paid for. Asking twice gives the same answer.
+ */
+export function teamToOpen(loc = window.location) {
+  const paying = billingWord(loc) ? prefs.getPayingTeam() : null
+  if (paying) prefs.setActiveTeam(paying)
+  return paying ?? prefs.getActiveTeam()
+}
+
 /**
  * What "Upgrade to Pro", "Add seats" and "Add [pack]" do (2.11, E1d). `intent` says
  * which: { kind: 'pro' | 'pack' | 'seats' | 'manage', packId?, seats?, teamId? }.
@@ -417,7 +440,7 @@ export async function startUpgrade(intent = { kind: 'pro' }, use = deps) {
         : { seats: intent.seats ?? Math.max(e?.seatsUsed ?? 1, 1), packs }
     const res = await use.api.startCheckout(teamId, ask)
     if (res?.url) {
-      use.go(res.url)
+      toCheckout(teamId, res.url, use)
       return { outcome: 'redirect' }
     }
     if (res?.added) {
@@ -458,7 +481,7 @@ export async function payForAddons(teamId, addons, use = deps) {
   try {
     const res = await use.api.startCheckout(teamId, { seats: 1, packs: addons })
     if (res?.url) {
-      use.go(res.url)
+      toCheckout(teamId, res.url, use)
       return 'redirect'
     }
   } catch {
@@ -478,7 +501,7 @@ export async function payForPro(teamId, addons = [], use = deps) {
   try {
     const res = await use.api.startCheckout(teamId, { seats: 1, packs: addons ?? [] })
     if (res?.url) {
-      use.go(res.url)
+      toCheckout(teamId, res.url, use)
       return { outcome: 'redirect' }
     }
     return { outcome: 'refused', message: 'That didn’t work. Try again from Settings, under Plan and billing.' }
@@ -490,13 +513,14 @@ export async function payForPro(teamId, addons = [], use = deps) {
 
 /**
  * Coming back from Stripe (E1d): Checkout sends people back with `?billing=done` or
- * `?billing=cancelled`. Called once the team's plan is open. Takes the word off the
- * address so a reload doesn't do it again.
+ * `?billing=cancelled`. Called once the team's plan is open, which is the team that was
+ * being paid for (teamToOpen). Takes the word off the address so a reload doesn't do it
+ * again.
  */
 export async function handleBillingReturn(loc = window.location, history = window.history, wait = {}) {
+  const word = billingWord(loc)
+  if (!word) return null
   const params = new URLSearchParams(loc.search)
-  const word = params.get('billing')
-  if (word !== 'done' && word !== 'cancelled') return null
   params.delete('billing')
   const query = params.toString()
   history.replaceState(history.state, '', `${loc.pathname}${query ? `?${query}` : ''}${loc.hash}`)

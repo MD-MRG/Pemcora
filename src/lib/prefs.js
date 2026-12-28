@@ -4,6 +4,7 @@ const KEY = {
   collapsed: 'fc.nav.collapsed',
   plate: 'fc.brand.plate',
   activeTeam: 'fc.team.active',
+  payingTeam: 'fc.team.paying',
   lastUser: 'fc.session.user',
   lastTeams: 'fc.session.teams',
   lastEntitlements: 'fc.session.entitlements',
@@ -39,6 +40,9 @@ export const prefs = {
   // and syncing the choice would mean one of them silently changing under you.
   getActiveTeam: () => read(KEY.activeTeam, null),
   setActiveTeam: v => write(KEY.activeTeam, v),
+  // Which team was last taken to Stripe's Checkout, read only on the way back.
+  getPayingTeam: () => read(KEY.payingTeam, null),
+  setPayingTeam: v => write(KEY.payingTeam, v),
   // Who was last signed in here and which teams they were in, to open with no
   // signal. No token: the database still decides everything once back online, and
   // this only opens what the device already holds. Cleared on signing out.

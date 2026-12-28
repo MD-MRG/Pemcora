@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client'
 import { HashRouter } from 'react-router-dom'
 import { AuthContext } from '../../src/context/auth.js'
 import { TeamContext } from '../../src/context/team.js'
+import { TeamProvider } from '../../src/context/TeamContext.jsx'
 import { openEntitlements, upgradeConfirmation, visitSheet } from '../../src/lib/entitlements.js'
 
 // What the banner above every page would say (PlanBanners isn't mounted with a card).
@@ -87,6 +88,22 @@ export const mountPlanBanners = role =>
       <PlanBanners />
     </HashRouter>,
   )
+
+// The team the app opens on, chosen by the real TeamProvider from my_teams().
+export function mountOpenTeam() {
+  const user = { id: 'user', email: 'sam@example.com' }
+  const host = document.createElement('div')
+  document.body.replaceChildren(host)
+  createRoot(host).render(
+    <AuthContext.Provider value={{ session: { user }, user }}>
+      <TeamProvider>
+        <TeamContext.Consumer>
+          {({ team }) => <p data-testid="open-team">{team?.name ?? ''}</p>}
+        </TeamContext.Consumer>
+      </TeamProvider>
+    </AuthContext.Provider>,
+  )
+}
 
 // With every choice open, or as the live site has them.
 export const mountTeamSetup = ({ allOpen = false } = {}) =>

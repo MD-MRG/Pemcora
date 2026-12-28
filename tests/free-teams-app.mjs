@@ -13,6 +13,8 @@
  * What it holds the app to:
  *   - a second Free team of a kind, refused, offers "Make it on Pro": made for Pro
  *     and straight to Checkout, one seat and the add-ons picked; "Not now" leaves it
+ *   - back from Checkout, the app opens on the team that was being paid for, not the
+ *     one it was working in; any other time, on the one it was working in
  *   - any other refusal is said as before
  *   - a team with no free inspection because another has it says why, on the usage
  *     line and on the sheet
@@ -85,6 +87,17 @@ log('…billing not set up: not yet', r.outcome === 'not-yet')
 r = await ent.payForPro('t', [], { api: { startCheckout: async () => { throw new Error('Stripe couldn’t do that just now.') } }, go: () => {} })
 log('…any other refusal in its own words', r.outcome === 'refused' && /Stripe couldn’t/.test(r.message))
 
+// Which team Checkout is for, remembered on the way there for the way back.
+const paying = () => JSON.parse(stored.get('fc.team.paying') ?? 'null')
+await ent.payForPro('pro-team', [], use)
+log('going to Checkout remembers the team: made for Pro', paying() === 'pro-team', String(paying()))
+await ent.payForAddons('addon-team', ['av'], use)
+log('…made with an add-on', paying() === 'addon-team', String(paying()))
+await ent.startUpgrade({ kind: 'pro', teamId: 'full-team', seats: 1 }, use)
+log('…upgraded from another team', paying() === 'full-team', String(paying()))
+await ent.payForPro('refused-team', [], { api: { startCheckout: async () => { throw new Error('no') } }, go: () => {} })
+log('…and not when Checkout never opened', paying() === 'full-team', String(paying()))
+
 // ─────────────────────────────────────────────────────────────────────────────
 // In a browser
 // ─────────────────────────────────────────────────────────────────────────────
@@ -112,6 +125,10 @@ async function backend(route) {
     server.calls.push(body)
     if (body.action === 'prices') return reply(200, { currency: 'aud', pro: 2900, packs: { av: 1500 } })
     return reply(200, { url: 'https://checkout.stripe.test/c/pay/cs_new' })
+  }
+  if (url.pathname.endsWith('/rpc/my_teams')) {
+    return reply(200, [['team', 'Northpoint'], ['99999999-9999-4999-8999-999999999998', 'Second AV']]
+      .map(([team_id, name]) => ({ team_id, name, description: '', invite_code: 'x', role: 'owner', member_count: 1, admin_count: 1 })))
   }
   if (url.pathname.endsWith('/rpc/all_members_overview') || url.pathname.endsWith('/rpc/team_members_list')) return reply(200, [])
   if (url.pathname.endsWith('/rpc/team_entitlements')) return reply(200, server.ent ?? null)
@@ -260,6 +277,32 @@ try {
     log('…then straight to Checkout for that team, one seat',
       await until(() => server.calls.some(c => c.action === 'checkout' && c.teamId === '99999999-9999-4999-8999-999999999998' && c.seats === 1)), JSON.stringify(server.calls))
     log('…and the browser goes there', await until(() => page.url().includes('checkout.stripe.test')), page.url())
+
+    // Back from Checkout: on the team paid for, though the app was working in Northpoint.
+    const opensOn = async search => {
+      await page.goto(BASE + search, { waitUntil: 'networkidle' })
+      await page.evaluate(async F => (await import(F)).mountOpenTeam(), FIXTURE)
+      const name = page.getByTestId('open-team')
+      await until(async () => (await name.count()) === 1 && !!(await name.textContent()))
+      return await name.textContent()
+    }
+    await page.goto(BASE, { waitUntil: 'networkidle' })
+    await page.evaluate(() => localStorage.setItem('fc.team.active', JSON.stringify('team')))
+    let open = await opensOn('')
+    log('opened again without paying (the browser\'s Back), the app is still on the team it was working in', open === 'Northpoint', open)
+    open = await opensOn('?billing=cancelled')
+    log('back from a cancelled Checkout, it opens on the team that was being paid for', open === 'Second AV', open)
+    await page.evaluate(() => localStorage.setItem('fc.team.active', JSON.stringify('team')))
+    open = await opensOn('?billing=done')
+    log('…and back from paying', open === 'Second AV', open)
+    open = await opensOn('')
+    log('…and it stays the team the app is working in', open === 'Second AV', open)
+    await page.evaluate(() => {
+      localStorage.removeItem('fc.team.active')
+      localStorage.removeItem('fc.team.paying')
+    })
+    open = await opensOn('?billing=done')
+    log('with nothing remembered (paid on another device), it opens as usual', open === 'Northpoint', open)
 
     // Any other refusal: as before, no offer.
     await page.goto(BASE, { waitUntil: 'networkidle' })
