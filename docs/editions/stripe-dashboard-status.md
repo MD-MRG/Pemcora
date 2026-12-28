@@ -241,8 +241,12 @@ are applied to the live project, and `stripe-webhook`, `billing`, `notify-admins
 - **Pause subscription, after 0023, passed:** resumed (billing date kept at 28 January, nothing
   charged, the Victorian pack back by itself), then paused the same way again: "Pro ends on 28
   January unless it's resumed.", still Pro with 1 seat and both packs, no new notice.
-- Next: resume it, then **test 8** (adding with a declined card) on Billing test 3, then **test 7**
-  (a declined renewal), last because its simulation deletes the customer.
+- **Test 8 (adding with a declined card) passed** on Billing test 3, 29 December, with a seat: card
+  `…0341` saved as the default, then 1 → 2 seats said the card was declined. `billing` logged
+  Stripe's 402, no event followed, still 1 seat, active, nothing overdue. The pack half wasn't
+  tried: it goes through the same "charge now or add nothing" rule.
+- Next: **test 7** (a declined renewal) on Billing test 3, whose default card is still `…0341`. Last,
+  because finishing its simulation deletes the customer.
 
 1. **New sandbox.** The sandbox M.D. made on 14 Nov was created before the live settings, so it
    lacks them. Create a new one, **Pemcora development**, with **Copy live account to sandbox**
