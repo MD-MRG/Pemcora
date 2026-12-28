@@ -209,10 +209,16 @@ are applied to the live project, and `stripe-webhook`, `billing`, `notify-admins
   they appear on Apple devices in Safari and in Chrome with a saved Google card.
 - The portal's way back to Pemcora is the **Pemcora logo at the top left**; it goes to the live
   site.
-- Next: **test 4** on a new team, Billing test 2. After cancelling Checkout, Stripe lands on
-  the live site with `?billing=cancelled`; change the start of that address to
-  `http://localhost:5173/` to see the local app say "Checkout was cancelled. Nothing was
-  charged." Then tests 5 (needs the local pack switch), 6, 7, 8 and 9.
+- **Test 4 (a declined card at Checkout) passed** on Billing test 2, 28 December: card `…9995`
+  said insufficient funds, the app said "Checkout was cancelled. Nothing was charged.", and the
+  team is still Free with no Stripe customer, subscription or event. Stripe lands on the live
+  site with `?billing=cancelled` or `?billing=done`; to see what the local app says, change the
+  start of that address to `http://localhost:5173/`.
+- **Found and fixed before test 5:** a team made on the Teams page and sent to Checkout wasn't
+  the team the app opened on afterwards, so the app waited for Pro on the old team ("Your payment
+  is being confirmed") or said an already-Pro team was on Pro. The app now opens on the team that
+  was being paid for.
+- Next: **test 5** (needs the local pack switch), then 6, 7, 8 and 9.
 
 1. **New sandbox.** The sandbox M.D. made on 14 Nov was created before the live settings, so it
    lacks them. Create a new one, **Pemcora development**, with **Copy live account to sandbox**
