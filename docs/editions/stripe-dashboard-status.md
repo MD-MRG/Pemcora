@@ -218,7 +218,11 @@ are applied to the live project, and `stripe-webhook`, `billing`, `notify-admins
   the team the app opened on afterwards, so the app waited for Pro on the old team ("Your payment
   is being confirmed") or said an already-Pro team was on Pro. The app now opens on the team that
   was being paid for.
-- Next: **test 5** (needs the local pack switch), then 6, 7, 8 and 9.
+- **Test 5 (sign-up with an add-on) passed** on Billing test 3, 28 December, made while working in
+  Billing test 2: Pro with 1 seat, AV as the starter pack and the Victorian pack as an add-on;
+  three events applied, the webhook answered 200. Back from Checkout the app opened on Billing
+  test 3 and said "You're on Pro.", so the fix above works for real.
+- Next: **test 6** (cancelling) on Billing test 1, then 7, 8 and 9.
 
 1. **New sandbox.** The sandbox M.D. made on 14 Nov was created before the live settings, so it
    lacks them. Create a new one, **Pemcora development**, with **Copy live account to sandbox**
