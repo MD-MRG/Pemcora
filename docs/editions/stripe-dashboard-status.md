@@ -245,8 +245,19 @@ are applied to the live project, and `stripe-webhook`, `billing`, `notify-admins
   `…0341` saved as the default, then 1 → 2 seats said the card was declined. `billing` logged
   Stripe's 402, no event followed, still 1 seat, active, nothing overdue. The pack half wasn't
   tried: it goes through the same "charge now or add nothing" rule.
-- Next: **test 7** (a declined renewal) on Billing test 3, whose default card is still `…0341`. Last,
-  because finishing its simulation deletes the customer.
+- **Test 7 (a declined renewal) passed** on Billing test 3, 29 December, all in one simulation:
+  - Renewal on 28 January declined: the past-due banner with **Update the card**, still Pro with both
+    packs. A second failure didn't move the deadline. The "payment didn't go through" notice was
+    made and emailed.
+  - **Pay and save** in the portal, with `…4242`: paid at once, banner gone, paid to 28 February.
+  - Card `…0341` again and the clock moved to 10 March: Stripe cancelled on 6 March, after the last
+    retry (days 1, 4 and 5, as chosen on 16 November). Free, the Victorian pack removed with a
+    notice. The last `invoice.payment_failed` arrived after the cancellation and was kept as
+    `older`, changing nothing, as designed.
+  - Not seen by hand: the banner as a member who can't manage billing (`tests/billing-app.mjs`
+    covers it).
+- **All ten tests have passed.** Left before go-live: the proposed packs above, then the steps in
+  the build plan's E6i and `stripe.md`'s going live.
 
 1. **New sandbox.** The sandbox M.D. made on 14 Nov was created before the live settings, so it
    lacks them. Create a new one, **Pemcora development**, with **Copy live account to sandbox**

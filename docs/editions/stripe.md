@@ -617,12 +617,15 @@ happens in one place.
    1. Manage billing → change the card to `4000 0000 0000 0341`.
    2. In Stripe: **Subscriptions** → that subscription → **Run simulation** in the banner.
    3. Move the time a month on, **Advance time**. The renewal fails: the team shows the
-      past-due banner. (Its dates follow the simulated clock, so the deadline it shows can
-      look odd.) As the owner, the banner has **Update the card**: it opens the portal. As a
-      member, it says an owner or admin can. To see a payment clear it, put in `4242…` there
-      and advance a day: the banner goes. For step 4, use another throwaway team.
-   4. Advance another 8 days. Retries run out, Stripe cancels the subscription, and the team
-      moves to Free, its add-on packs removed.
+      past-due banner. (Stripe stamps its messages with the real time, not the simulated one,
+      so the deadline is 7 days from today.) As the owner, the banner has **Update the card**: it
+      opens the portal. As a member, it says an owner or admin can. To see a payment clear it,
+      make `4242…` the default there: **Pay and save** pays the overdue invoice at once, and the
+      banner goes.
+   4. For the retries running out, the same team will do: make `…0341` the default again, check
+      that the subscription's **Payment method** in Stripe says 0341 (refresh first: the page
+      doesn't update by itself), and advance past the next renewal by 10 days. Stripe cancels
+      the subscription on day 5, and the team moves to Free, its add-on packs removed.
    5. **Finish simulation** deletes that customer and subscription from the sandbox: only do
       it for a throwaway team.
 8. **Adding with a declined card.** A team on Pro: Manage billing → change the card to
@@ -695,8 +698,8 @@ team Pro, which is how the whole loop gets tested before the limits matter.
   banner says to update the card within 7 days, and owners and admins get the reminders of
   day 0 and day 3, but Stripe's last retry is on day 5 and, when it fails, Stripe cancels the
   subscription. The team is then Free (the database's 7 days only ever ends Pro earlier, never
-  later), the banner goes, and the day-6 reminder never sends. A card updated on day 1 to 5 is
-  charged at the next retry and Pro carries on. To give the full 7 days, set the retries to 1,
+  later), the banner goes, and the day-6 reminder never sends. A new card put in before then
+  with the portal's **Pay and save** is charged at once and Pro carries on. To give the full 7 days, set the retries to 1,
   5 and 1 days (days 1, 6 and 7).
 - Between day 7 of a declined card and Stripe's next event, the team is Free and its add-on
   rows are still there, but no visit can start under one (E6c); the next event removes them.
