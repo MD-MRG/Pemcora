@@ -222,7 +222,16 @@ are applied to the live project, and `stripe-webhook`, `billing`, `notify-admins
   Billing test 2: Pro with 1 seat, AV as the starter pack and the Victorian pack as an add-on;
   three events applied, the webhook answered 200. Back from Checkout the app opened on Billing
   test 3 and said "You're on Pro.", so the fix above works for real.
-- Next: **test 6** (cancelling) on Billing test 1, then 7, 8 and 9.
+- **Test 6 (cancelling) passed** on Billing test 1, 28 December:
+  - Cancelled in the portal: the app said "Pro ends on 9 January." and the team kept Pro, its seat
+    and the Victorian pack; two `customer.subscription.updated` events applied.
+  - Then ended at once in Stripe: the banner went and the team is on Free, with the Victorian
+    pack removed and AV kept; `customer.subscription.deleted` applied, webhook 200, and a
+    `packs_removed` notice made for the team.
+- If Stripe shows no subscriptions, look at the top left: they're in the **Pemcora development**
+  sandbox, not in **Test mode**, which is a separate, empty place.
+- Next: **test 9** (paused) and **test 8** (adding with a declined card) on Billing test 3, then
+  **test 7** (a declined renewal), last because its simulation deletes the customer.
 
 1. **New sandbox.** The sandbox M.D. made on 14 Nov was created before the live settings, so it
    lacks them. Create a new one, **Pemcora development**, with **Copy live account to sandbox**
