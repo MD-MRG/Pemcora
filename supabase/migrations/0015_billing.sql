@@ -82,7 +82,7 @@
 -- It replaces 0006's team_is_pro() and gate_visit_pack(). Re-running an
 -- earlier file by itself puts its own version back (a pause no longer ends
 -- Pro, an add-on no longer needs it): if you ever do, run every file after it
--- again too, in order, up to 0021 (E6j, from the E6i re-check's S3).
+-- again too, in order, up to 0023 (E6j, from the E6i re-check's S3; E6k).
 
 -- ── Paused (S1) ──────────────────────────────────────────────────────────────
 alter table public.subscriptions add column if not exists paused_until timestamptz;

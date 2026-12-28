@@ -1,14 +1,14 @@
 """
-Proves 0006 to 0021 on a throwaway local Postgres with a Supabase stub.
+Proves 0006 to 0021, and 0023, on a throwaway local Postgres with a Supabase stub.
 
 Applies 0001-0005 (the real files from the repo), creates a "legacy" team the way
-the app did, then applies 0006 to 0021 twice (re-run safety) and drives every
-gate, policy and RPC as real signed-in roles — RLS on, no superuser shortcuts.
+the app did, then applies them twice (re-run safety) and drives every gate,
+policy and RPC as real signed-in roles — RLS on, no superuser shortcuts.
 
     PGHOST=localhost PGUSER=postgres python3 docs/editions/test/run_tests.py supabase/migrations
 
 All the files live in supabase/migrations. A second folder, if given, is where
-0006 to 0021 are read from instead (a copy with a fix being tried, say).
+they are read from instead (a copy with a fix being tried, say).
 
 Connection details come from the usual libpq variables (PGHOST, PGPORT, PGUSER,
 PGPASSWORD). It drops and recreates a database called pemcora_editions_test and
@@ -32,7 +32,8 @@ EDITIONS = ("0006_editions.sql", "0007_compliance_and_reports.sql", "0008_signup
             "0012_report_file_access.sql", "0013_received_reports.sql",
             "0014_certificates.sql", "0015_billing.sql", "0016_billing_notices.sql",
             "0017_notice_emails.sql", "0018_retire_create_team.sql", "0019_visit_site.sql",
-            "0020_observers.sql", "0021_free_teams_and_custom_list.sql")
+            "0020_observers.sql", "0021_free_teams_and_custom_list.sql",
+            "0023_paused_subscription.sql")
 STUB =Path(__file__).parent / "00_supabase_stub.sql"
 TEST_DB = "pemcora_editions_test"
 ADMIN = "dbname=postgres"
@@ -130,7 +131,7 @@ act(O, "insert into public.locations (id, client_id, team_id, address, suburb) v
     [L0, L0_CLIENT, T0])
 act(O, "insert into public.visits (team_id, location_id, kind, completed_at) values (%s, %s, 'maintenance', now())", [T0, L0])
 
-# ── 0006 to 0021, twice ────────────────────────────────────────────────────
+# ── 0006 to 0023, twice ────────────────────────────────────────────────────
 for attempt in (1, 2):
     for f in EDITIONS:
         try:
@@ -2384,6 +2385,7 @@ check("E1a: all of it with no table privilege for the service-role key",
 
 n = E1_EVENTS()
 run_file(NEW / "0015_billing.sql")   # re-run last, after every other file's re-runs
+run_file(NEW / "0023_paused_subscription.sql")   # and its later version of apply_billing()
 _, r = e1_bill(E1_T, 0, event=E1_FIRST)
 check("E1a: 0015 re-runs: the events applied are kept, so the first is still a duplicate",
       r["outcome"] == "duplicate" and E1_EVENTS() == n, str(r))
@@ -3343,6 +3345,7 @@ check("E6c (L1): a send's lock on the visit doesn't block the key share lock its
 run_file(NEW / "0015_billing.sql")
 run_file(NEW / "0016_billing_notices.sql")
 run_file(NEW / "0019_visit_site.sql")
+run_file(NEW / "0023_paused_subscription.sql")
 check("E6c: 0015, 0016 and 0019 re-run, still one apply_billing() and the lookup closed",
       verification("0015_billing.sql")["one_shape"] and verification("0019_visit_site.sql")["lookup_closed"])
 _, r = e6c_bill(L2_T, 30, sub="sub_l2", customer="cus_l2", status="active", seats=2)
@@ -3947,6 +3950,72 @@ check("E6g: 0021 re-runs, keeping when teams became Free and when owners became 
 check("E6g: …and the handed-over team still has none", g_ent(G4, GX)["visit_limit"] == 0)
 check("E6j: …and the people's counts are kept", owner_count(J1, "electrical") == 2 and owner_count(J3, "av") == 2)
 
+# ── E6k: Stripe's own pause keeps the month that was paid for (0023) ─────────
+print("\n— Step E6k: a subscription paused in Stripe keeps the month it paid for")
+v = verification("0023_paused_subscription.sql")
+check("E6k: 0023's check: one shape of apply_billing(), the webhook's alone, and a pause keeps the paid month",
+      v["webhook_can_call"] and v["others_cannot_call"] and v["one_shape"] and v["pause_keeps_paid_month"], str(v))
+
+
+def k_bill(team, at, tag, **kw):
+    """An event about that team's own subscription, one seat and the add-on."""
+    return e6c_bill(team, at, sub=f"sub_{tag}", customer=f"cus_{tag}", seats=1, addons=["qld_electrical"], **kw)[1]
+
+
+# As seen on 28 December: Stripe's 'paused' sends the moment of the pause as the period's end.
+K_NOW = su("select date_trunc('second', now())")[0][0]
+K_CUT = K_NOW - timedelta(minutes=1)
+K_END = K_NOW + timedelta(days=30)
+K1_U, K1_T = e3_team("Paused Whole Sparks")
+_, K1_L = add_site(K1_U, K1_T, "Paused Whole House")
+k_bill(K1_T, 0, "k1", period=K_END)
+r = k_bill(K1_T, 10, "k1", status="paused", paused=True, period=K_CUT)
+check("E6k: Stripe's own pause, sent with the period cut short: still Pro until the paid month's end",
+      r["is_pro"] is True and e6c_paused(K1_T) == ("active", K_END), f"{r} {e6c_paused(K1_T)}")
+check("E6k: …keeping its add-on, with no 'removed' notice",
+      r["packs_removed"] == [] and ("qld_electrical", "addon") in e1_packs(K1_T) and e1_notices(K1_T) == [], f"{r} {e1_notices(K1_T)}")
+ent = one(K1_U, "select public.team_entitlements(%s)", [K1_T])
+check("E6k: …and the app is told Pro, and the date it ends",
+      ent["is_pro"] is True and datetime.fromisoformat(ent["paused_until"]) == K_END, str(ent["paused_until"]))
+start_visit(K1_U, K1_T, K1_L, "qld_smoke_alarm")
+check("E6k: …and a visit under the add-on starts", True)
+r = k_bill(K1_T, 20, "k1", status="paused", paused=True, period=K_CUT)
+check("E6k: another event while it's paused doesn't move the date", r["is_pro"] is True and e6c_paused(K1_T)[1] == K_END, str(e6c_paused(K1_T)))
+r = k_bill(K1_T, 30, "k1", period=K_END + timedelta(days=5))
+check("E6k: resumed: the date is cleared", r["is_pro"] is True and e6c_paused(K1_T) == ("active", None), str(e6c_paused(K1_T)))
+r = k_bill(K1_T, 40, "k1", status="paused", paused=True, period=K_CUT)
+check("E6k: paused again: until the end of the new period", e6c_paused(K1_T)[1] == K_END + timedelta(days=5), str(e6c_paused(K1_T)))
+
+K2_U, K2_T = e3_team("Paused Twice Sparks")
+k_bill(K2_T, 0, "k2", period=K_END)
+k_bill(K2_T, 10, "k2", paused=True, period=K_END)
+k_bill(K2_T, 20, "k2", paused=True, period=K_END + timedelta(days=30))
+r = k_bill(K2_T, 30, "k2", status="paused", paused=True, period=K_CUT)
+check("E6k: payments paused first, then the subscription: the first pause's date stays",
+      r["is_pro"] is True and e6c_paused(K2_T)[1] == K_END, str(e6c_paused(K2_T)))
+
+K3_U, K3_T = e3_team("Paused Overdue Sparks")
+K3_FAILED = K_NOW - timedelta(days=3)
+k_bill(K3_T, 0, "k3", period=K_NOW - timedelta(days=3))
+k_bill(K3_T, 10, "k3", kind="invoice.payment_failed", status="past_due", past_due_since=K3_FAILED, period=K_END)
+r = k_bill(K3_T, 20, "k3", status="paused", paused=True, period=K_CUT)
+check("E6k: paused while a payment is overdue: until day 7 of that, not a month nobody paid for",
+      r["is_pro"] is True and e6c_paused(K3_T)[1] == K3_FAILED + timedelta(days=7), str(e6c_paused(K3_T)))
+
+K4_U, K4_T = e3_team("Paused Late Sparks")
+k_bill(K4_T, 0, "k4", period=K_NOW - timedelta(hours=1))
+r = k_bill(K4_T, 10, "k4", status="paused", paused=True, period=K_CUT)
+check("E6k: paused once the paid month is over: Free, and the add-on goes",
+      r["is_pro"] is False and e1_packs(K4_T) == [("vic_rental", "starter")]
+      and e1_notices(K4_T)[-1] == {"packs": ["qld_electrical"], "reason": "subscription_ended"}, f"{r} {e1_notices(K4_T)}")
+
+K5_U, K5_T = e3_team("Paused New Sparks")
+k_bill(K5_T, 0, "k5a", period=K_END)
+k_bill(K5_T, 10, "k5a", kind="customer.subscription.deleted", status="canceled", period=K_END)
+r = k_bill(K5_T, 20, "k5b", status="paused", paused=True, period=K_CUT)
+check("E6k: a new subscription that starts paused doesn't get an ended one's month",
+      r["is_pro"] is False and e6c_paused(K5_T)[1] == K_CUT, f"{r} {e6c_paused(K5_T)}")
+
 # ── E6j (S3): an older file re-run by itself, then every one after it ────────
 print("\n— Step E6j: an older file re-run by itself, then the ones after it")
 
@@ -3977,7 +4046,8 @@ check("E6j (S3): every file after it, re-run in order, brings this phase's rules
       and "Custom lists come with Pro" in fn_def("public.gate_visit_pack()")
       and "owner_usage" in fn_def("public.count_inspection(uuid)")
       and "pemcora.interval_write" in fn_def("public.set_workflow_interval(uuid,text,uuid,integer)")
-      and verification("0020_observers.sql")["tokens_hidden"], str(invite_overloads()))
+      and verification("0020_observers.sql")["tokens_hidden"]
+      and verification("0023_paused_subscription.sql")["pause_keeps_paid_month"], str(invite_overloads()))
 check("E6j (S3): …and a two-argument invitation works again",
       one(WO, "select token from public.create_invite(%s, 'e6j-s3@observers.test')", [W2]) is not None)
 

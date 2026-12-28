@@ -230,8 +230,17 @@ are applied to the live project, and `stripe-webhook`, `billing`, `notify-admins
     `packs_removed` notice made for the team.
 - If Stripe shows no subscriptions, look at the top left: they're in the **Pemcora development**
   sandbox, not in **Test mode**, which is a separate, empty place.
-- Next: **test 9** (paused) and **test 8** (adding with a declined card) on Billing test 3, then
-  **test 7** (a declined renewal), last because its simulation deletes the customer.
+- **Test 9 (paused) passed** on Billing test 3, 28 December, with **pause collection**: the app
+  said "Billing for Pro is paused. Pro ends on 28 January unless it's resumed.", still "Pro, 1
+  seat.", both packs kept. Resumed: the banner went, active as before.
+- **Found with the other pause:** the ⋯ menu offers only **Pause subscription**; pause collection is
+  a link inside its window. Pause subscription itself moved the period's end from 28 January to
+  the moment of the pause, so the team dropped to Free at once and lost the Victorian pack. That's
+  against the rule (Pro until the end of the paid month). Fixed by migration **0023** (E6k), **not
+  applied yet**: M.D. applies it (`stripe.md` step 8, 17 and 18), then resumes Billing test 3 and
+  tries Pause subscription again.
+- Next: that, then **test 8** (adding with a declined card) on Billing test 3, then **test 7** (a
+  declined renewal), last because its simulation deletes the customer.
 
 1. **New sandbox.** The sandbox M.D. made on 14 Nov was created before the live settings, so it
    lacks them. Create a new one, **Pemcora development**, with **Copy live account to sandbox**

@@ -2604,6 +2604,21 @@ and the switch (E6i's last two points) wait for E6j.
   - SQL suite 840 (13 more); stripe-setup 39. Breaks: the trade trigger left out, intervals still
     needing a seat, the mark left on after the call, and the `?` line dropped. All caught.
 
+##### E6k. Stripe's own pause keeps the paid month (0023)
+
+- Found in the test-mode run (28 December, test 9). Stripe's dashboard offers **Pause
+  subscription** first, with **pause collection** as a link inside it. Pause subscription makes
+  the status `paused` and cuts the period short, so the period end it sends is the moment of the
+  pause. `apply_billing()` took that as the day Pro ends: the team was on Free at once and lost
+  its add-on, against M.D.'s note in 2.6. E6c's tests had assumed it sent the paid month's end.
+- 0023 replaces `apply_billing()`, nothing else in it different. For Stripe's `paused`, Pro ends
+  at the period end already on the plan row, from before the pause; if a payment was overdue, on
+  day 7 of that. The first pause's date stays, and a new subscription never gets an ended one's.
+- Not in the code: whether Stripe credited the unused days. `stripe.md` says to choose **Don't
+  credit**.
+- SQL suite 854 (14 more). Breaks: the old rule, no 7-day limit, another subscription's month
+  used, the first pause's date forgotten. All caught.
+
 ### Phase F — Reminders (M.D.'s note in 2.8)
 
 #### F1. Daily reminder job

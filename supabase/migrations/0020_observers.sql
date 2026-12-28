@@ -75,7 +75,7 @@
 -- invitations, joining, the members lists, team_entitlements(),
 -- set_workflow_interval()) and takes back a column 0007 grants. Re-running any
 -- earlier file by itself puts its own version back: if you ever do, run every
--- file after it again too, in order, up to 0021.
+-- file after it again too, in order, up to 0023.
 
 -- ── Seats ────────────────────────────────────────────────────────────────────
 alter table public.team_members add column if not exists has_seat  boolean not null default true;

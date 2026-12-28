@@ -102,8 +102,16 @@ could otherwise lower its seats after people joined and keep them all on Pro.
 Each change sends `customer.subscription.updated`, and the webhook applies it as above.
 
 **Paused in Stripe.** The portal doesn't offer pausing, but you can pause a subscription in
-Stripe's dashboard (**Pause payment collection**). The team then shows as Paused and stays Pro
-until the end of the period it was paused in, then is Free. Resuming makes it active again.
+Stripe's dashboard. The team then shows as Paused and stays Pro until the end of the period it
+was paused in, then is Free. Resuming makes it active again. **Subscriptions** → the row's **⋯**
+→ **Pause subscription** opens a window with two kinds:
+
+- **Pause collection**, the small link in the grey box: the one to use. The subscription stays
+  active and only the payments stop. Choose **Keep paused until you resume it** and keep the
+  invoices as drafts. The button there says **Pause subscription** too; in that window it's right.
+- **Pause subscription**, the window as it opens. Stripe ends the paid period at that moment.
+  Since 0023 Pemcora still keeps the team on Pro until the end of the month it paid for, so
+  choose **Don't credit** under **Credit customer**, or the customer gets the days and the money.
 
 ## When a card is declined
 
@@ -398,7 +406,7 @@ mistake.
 These secrets live only in Supabase. Never in `.env`, the app, the build, GitHub or the deploy
 workflow.
 
-### 8. Apply migrations 0015 to 0021
+### 8. Apply migrations 0015 to 0021, and 0023
 
 One at a time, in order:
 
@@ -451,14 +459,19 @@ One at a time, in order:
 16. The last result should show `trades_set` true, `free_since_kept` true, `owner_since_kept`
     true, `second_free_team_has_none` true, `counted_per_person` true, `custom_list_on_pro` true,
     `enforced` false.
+17. **New query** again. Paste the whole of `supabase/migrations/0023_paused_subscription.sql`,
+    select nothing, **Run**. A subscription paused in Stripe keeps Pro until the end of the month
+    it paid for, whichever pause was used. (0022 is room photos, made on another branch.)
+18. The last result should show `webhook_can_call` true, `others_cannot_call` true, `one_shape`
+    true, `pause_keeps_paid_month` true, `enforced` false.
 
-All seven are safe to run again. Later files replace functions from earlier ones: 0015 and
+All eight are safe to run again. Later files replace functions from earlier ones: 0015 and
 0020 replace some of 0005's to 0008's, 0020 hides a column that 0007 grants (a check's reminder
-token), and 0021 replaces some of 0015's, 0018's and 0020's. So if you ever re-run any migration
-by itself, from 0005 on, run every one after it again too, in order, up to 0021. Re-running
-0006 alone, for example, stops invitations working and switches off the paused, observer and
-one-Free-team rules until the ones after it are run. None changes anything anyone
-sees: no team's plan moves until Stripe sends an event, and no reminder is added until a Pro
+token), 0021 replaces some of 0015's, 0018's and 0020's, and 0023 replaces one of 0015's. So if
+you ever re-run any migration by itself, from 0005 on, run every one after it again too, in
+order, up to 0023. Re-running 0006 alone, for example, stops invitations working and switches off
+the paused, observer and one-Free-team rules until the ones after it are run. None changes
+anything anyone sees: no team's plan moves until Stripe sends an event, and no reminder is added until a Pro
 team cancels or its card is declined.
 
 If `scheduled` says false, Cron couldn't be switched on from SQL: **Integrations → Cron →
@@ -610,9 +623,11 @@ happens in one place.
 8. **Adding with a declined card.** A team on Pro: Manage billing → change the card to
    `4000 0000 0000 0341` (it's accepted for saving), then add a pack, or a seat. The app says
    the card was declined, and nothing is added: no new item on the subscription in Stripe.
-9. **Paused.** In Stripe, the team's subscription → **Actions → Pause payment collection**.
-   The app shows the team as Paused with the date Pro ends (E6f), and Pro carries on until
-   then. **Resume payment collection** in Stripe makes it active again.
+9. **Paused.** In Stripe, **Subscriptions** → the team's row → **⋯** → **Pause subscription** →
+   the **pause collection** link → pause until you resume it. The app shows the team as Paused
+   with the date Pro ends (E6f), and Pro carries on until then. Resume it in Stripe: active
+   again. Then the same with **Pause subscription** itself (**Immediately**, **Don't credit**):
+   the app should say exactly the same, with the same date (0023).
 10. **Cards only.** On Checkout (test 1) and in the portal's **Add payment method**, only a
     card is offered (with Apple Pay or Google Pay on a device that has them), never a bank
     account or direct debit. If one shows, turn it off (step 1, item 5).
