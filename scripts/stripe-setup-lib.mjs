@@ -7,6 +7,12 @@
  * next time this runs. Prices: D1 (Pro $29 a seat a month, a pack $15 a team a
  * month), in AUD, "inclusive" for tax so registering for GST later only
  * attaches a rate (M.D., 9 November).
+ *
+ * In live Stripe, a pack still marked `proposed` (its lists not yet checked by a
+ * licensed electrician) gets no price. The app doesn't offer those packs, but
+ * the billing function sells whatever has a price, so a request made by hand
+ * could buy one (found in the test-mode run, 28 December). In test mode they're
+ * made as before, for testing.
  */
 import { PACKS } from '../src/data/packs/index.js'
 
@@ -29,7 +35,7 @@ export function catalogue(packs = PACKS) {
     { key: 'pro_seat_monthly', name: 'Pemcora Pro', unitLabel: 'seat', cents: PRO_CENTS, description: 'Unlimited inspections, photos, your logo on reports and re-check reminders. Per person in the team.' },
     ...packs
       .filter(p => p.id !== 'core')
-      .map(p => ({ key: `pack_${p.id}_monthly`, name: `${p.label} (pack)`, unitLabel: null, cents: PACK_CENTS, description: `Adds ${p.label} to a Pemcora team.` })),
+      .map(p => ({ key: `pack_${p.id}_monthly`, name: `${p.label} (pack)`, unitLabel: null, cents: PACK_CENTS, description: `Adds ${p.label} to a Pemcora team.`, proposed: Boolean(p.proposed) })),
   ]
 }
 
@@ -48,14 +54,24 @@ export function priceProblems(price, want) {
  * Makes what's missing from the catalogue, and reports what's there. Never
  * changes or archives a price Stripe already has: a wrong one is reported for
  * M.D. to fix by hand, since changing a live price is a business decision.
- * With `make: false`, only checks.
+ * With `make: false`, only checks. With `live: true`, a proposed pack is left out,
+ * and one that's on sale already is reported.
  */
-export async function setUpCatalogue(stripe, { make = true, packs } = {}) {
+export async function setUpCatalogue(stripe, { make = true, live = false, packs } = {}) {
   const lines = []
   let ok = true
   for (const want of catalogue(packs)) {
     const found = await stripe(`prices?active=true&lookup_keys[]=${encodeURIComponent(want.key)}&expand[]=data.product`)
     const price = found?.data?.[0]
+    if (live && want.proposed) {
+      if (price) {
+        ok = false
+        lines.push(`✗ ${want.key}: on sale, but a licensed electrician hasn’t checked its lists yet. Archive the price in Stripe.`)
+      } else {
+        lines.push(`– ${want.key}: left out, since a licensed electrician hasn’t checked its lists yet.`)
+      }
+      continue
+    }
     if (price) {
       const problems = priceProblems(price, want)
       if (problems.length) {
@@ -150,6 +166,9 @@ export async function checkSettings(stripe) {
   lines.push('? Payment methods (Settings → Payments → Payment methods): only Cards on, BECS Direct Debit off. Check by eye (stripe.md step 1).')
   return { ok, lines }
 }
+
+/** Whether a key is for live Stripe. Read from the key itself: --live only allows one. */
+export const isLiveKey = key => /^(sk|rk)_live_/.test(key ?? '')
 
 /** Live keys only when asked for: everything starts in test mode. */
 export function keyProblem(key, { live = false } = {}) {

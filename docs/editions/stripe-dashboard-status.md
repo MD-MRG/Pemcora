@@ -185,10 +185,11 @@ are applied to the live project, and `stripe-webhook`, `billing`, `notify-admins
 - **Test 2 (a pack on Pro) passed**, with the switch: no Checkout, "Victorian rental safety
   checks added.", `vic_rental` held as an add-on, `invoice.paid` and
   `customer.subscription.updated` applied, webhook 200.
-- **To settle before go-live:** `billing` sells any pack that has a Stripe price, and the script
-  made prices for all four, the three proposed packs included. The app never offers them, but a
-  hand-made request could buy one and get an unchecked list. Either leave proposed packs out of
-  live Stripe, or have `billing` refuse them.
+- **Found, and settled 29 December:** `billing` sells any pack that has a Stripe price, and the
+  script made prices for all four, the three proposed packs included. The app never offers them,
+  but a hand-made request could buy one and get an unchecked list. M.D. chose to leave them out of
+  live Stripe: with a live key the script makes no price for a proposed pack, and reports one
+  that's on sale. The sandbox keeps all four, for testing.
 - **Test 3 (seats) passed** on Billing test 1, 10 December:
   - 1 → 2 seats: no Checkout, "The team has 2 seats now.", `customer.subscription.updated` and
     `invoice.paid` applied. The extra seat was prorated: A$28.50, added about 12½ hours into a
@@ -256,8 +257,8 @@ are applied to the live project, and `stripe-webhook`, `billing`, `notify-admins
     `older`, changing nothing, as designed.
   - Not seen by hand: the banner as a member who can't manage billing (`tests/billing-app.mjs`
     covers it).
-- **All ten tests have passed.** Left before go-live: the proposed packs above, then the steps in
-  the build plan's E6i and `stripe.md`'s going live.
+- **All ten tests have passed.** Next: merge `main` into the branch, run every test, and open the
+  Phase E pull request; then `stripe.md`'s going live, with the limits switched on last.
 
 1. **New sandbox.** The sandbox M.D. made on 14 Nov was created before the live settings, so it
    lacks them. Create a new one, **Pemcora development**, with **Copy live account to sandbox**

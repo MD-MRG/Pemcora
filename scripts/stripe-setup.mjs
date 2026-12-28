@@ -12,10 +12,12 @@
  * only: never written anywhere. A live key is refused unless --live is passed.
  *
  * It makes only what's missing and never changes or archives a price Stripe
- * already has: anything wrong is reported, to fix by hand.
+ * already has: anything wrong is reported, to fix by hand. With a live key it
+ * leaves out the packs a licensed electrician hasn't checked yet (`proposed` in
+ * src/data/packs); run it again once one has been.
  */
 import readline from 'node:readline'
-import { checkSettings, keyProblem, setUpCatalogue, stripeClient } from './stripe-setup-lib.mjs'
+import { checkSettings, isLiveKey, keyProblem, setUpCatalogue, stripeClient } from './stripe-setup-lib.mjs'
 
 const args = new Set(process.argv.slice(2))
 
@@ -44,7 +46,7 @@ const stripe = stripeClient(key)
 
 try {
   console.log(args.has('--check') ? 'Checking the products and prices…' : 'Making the products and prices that are missing…')
-  const made = await setUpCatalogue(stripe, { make: !args.has('--check') })
+  const made = await setUpCatalogue(stripe, { make: !args.has('--check'), live: isLiveKey(key) })
   made.lines.forEach(line => console.log(`  ${line}`))
   console.log('Checking the settings made by hand…')
   const checked = await checkSettings(stripe)

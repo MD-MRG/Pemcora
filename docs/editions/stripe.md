@@ -658,6 +658,10 @@ happens in one place.
 1. Activate the Stripe account for live payments (bank account, identity).
 2. Make the products and prices in live mode with the same script and the live secret key:
    `node scripts/stripe-setup.mjs --live` (same lookup keys, so the code needs nothing).
+   With a live key it leaves out every pack still marked `proposed` in `src/data/packs`, with a
+   `–` line for each: `billing` sells whatever has a price, so a pack an electrician hasn't
+   checked mustn't have one. Check first that `git status` shows no change to those files (the
+   test run turned one on locally). Once a pack is checked and its mark is off, run it again.
 3. Steps 1, 4, 5 and 6 of the setup again in live mode: business details and ABN, the portal,
    the retries, and the webhook endpoint (it has its own signing secret).
 4. For the functions, a **restricted key** (`rk_live_`) with only what they use is safer than

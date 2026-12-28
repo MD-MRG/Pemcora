@@ -17,8 +17,12 @@
  *     customer portal (card, invoices, cancel at period end, no seat changes,
  *     no plan switching, no pausing: E6d), the webhook endpoint with its six events
  *   - a live key is refused unless asked for
+ *   - with a live key, a pack an electrician hasn't checked (`proposed`) is left
+ *     out, and reported if it's on sale already
  */
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 const log = (k, v, extra = '') => console.log(`${v ? 'PASS' : 'FAIL'}  ${k}${extra ? ' — ' + extra : ''}`)
 const L = await import('../scripts/stripe-setup-lib.mjs')
@@ -87,6 +91,50 @@ log('a wrong price is reported, not changed', !r.ok && /pro_seat_monthly: has ta
 f = fakeStripe()
 r = await L.setUpCatalogue(f.stripe, { make: false })
 log('--check makes nothing, and says what\'s missing', !r.ok && !f.calls.some(c => c.form) && /not in Stripe yet/.test(r.lines[0]))
+
+// ── Packs an electrician hasn't checked, in live Stripe ─────────────────────
+const SOME = [
+  { id: 'core', label: 'Core' },
+  { id: 'ready', label: 'Ready' },
+  { id: 'draft', label: 'Draft', proposed: true },
+]
+const madeKeys = fake => fake.calls.filter(c => c.path === 'prices' && c.form).map(c => c.form.lookup_key).join()
+f = fakeStripe()
+r = await L.setUpCatalogue(f.stripe, { live: true, packs: SOME })
+log('live: a proposed pack gets no price and no product, and Pro and a checked pack do',
+  madeKeys(f) === 'pro_seat_monthly,pack_ready_monthly' && f.calls.filter(c => c.path === 'products').length === 2, madeKeys(f))
+log('…said as left out, which isn\'t a fault', r.ok && r.lines.some(l => /^– pack_draft_monthly: left out/.test(l)), r.lines.at(-1))
+f = fakeStripe()
+await L.setUpCatalogue(f.stripe, { packs: SOME })
+log('in test mode it\'s made, for testing', madeKeys(f) === 'pro_seat_monthly,pack_ready_monthly,pack_draft_monthly', madeKeys(f))
+const SOLD = { pro_seat_monthly: GOOD, pack_ready_monthly: { ...GOOD, unit_amount: 1500 }, pack_draft_monthly: { ...GOOD, unit_amount: 1500 } }
+for (const make of [true, false]) {
+  f = fakeStripe({ prices: SOLD })
+  r = await L.setUpCatalogue(f.stripe, { live: true, make, packs: SOME })
+  log(`live${make ? '' : ', --check'}: a proposed pack already on sale is reported, not changed`,
+    !r.ok && r.lines.some(l => /^✗ pack_draft_monthly: on sale/.test(l)) && !f.calls.some(c => c.form))
+}
+f = fakeStripe({ prices: { pro_seat_monthly: GOOD, pack_ready_monthly: { ...GOOD, unit_amount: 1500 } } })
+r = await L.setUpCatalogue(f.stripe, { live: true, make: false, packs: SOME })
+log('live, --check: a proposed pack that isn\'t on sale passes', r.ok && r.lines.some(l => /^– pack_draft_monthly/.test(l)))
+log('a live key is told from the key itself', L.isLiveKey('sk_live_abc') && L.isLiveKey('rk_live_abc') && !L.isLiveKey('sk_test_abc') && !L.isLiveKey('') && !L.isLiveKey(undefined))
+
+// The script itself, with a made-up key and a stand-in for fetch, so nothing reaches Stripe.
+const STAND_IN = `data:text/javascript,${encodeURIComponent(`
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === 'POST') console.log('MADE ' + url.split('/v1/')[1] + ' ' + init.body)
+    return new Response(JSON.stringify({ id: 'x', data: [] }))
+  }`)}`
+const runScript = (key, ...flags) => {
+  const p = spawnSync(process.execPath, ['--import', STAND_IN, fileURLToPath(new URL('../scripts/stripe-setup.mjs', import.meta.url)), ...flags],
+    { env: { ...process.env, STRIPE_SECRET_KEY: key }, encoding: 'utf8', timeout: 30000 })
+  return { out: p.stdout + p.stderr, keys: [...p.stdout.matchAll(/^MADE prices .*lookup_key=(\w+)/gm)].map(m => m[1]) }
+}
+const checkedKeys = cat.filter(c => !c.proposed).map(c => c.key).join()
+const live = runScript('sk_live_made_up', '--live')
+log('the script, with a live key: prices for Pro and the checked packs only',
+  live.keys.join() === checkedKeys && cat.filter(c => c.proposed).every(c => live.out.includes(`– ${c.key}: left out`)), live.keys.join())
+log('…with a test key, even with --live: every price, as before', runScript('sk_test_made_up', '--live').keys.length === cat.length && runScript('sk_test_made_up').keys.length === cat.length)
 
 // ── The settings made by hand ───────────────────────────────────────────────
 const PORTAL = {

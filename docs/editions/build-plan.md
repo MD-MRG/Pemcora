@@ -2618,6 +2618,9 @@ and the switch (E6i's last two points) wait for E6j.
   credit**.
 - SQL suite 854 (14 more). Breaks: the old rule, no 7-day limit, another subscription's month
   used, the first pause's date forgotten. All caught.
+- Also from the test run (M.D., 29 December): with a live key `stripe-setup` makes no price for a
+  pack still marked `proposed`, and reports one that's on sale, since `billing` sells whatever
+  has a price. In test mode they're made as before. stripe-setup 48 (9 more); 5 breaks, all caught.
 
 ### Phase F — Reminders (M.D.'s note in 2.8)
 
