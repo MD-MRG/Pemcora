@@ -113,6 +113,11 @@ was paused in, then is Free. Resuming makes it active again. **Subscriptions** �
   Since 0023 Pemcora still keeps the team on Pro until the end of the month it paid for, so
   choose **Don't credit** under **Credit customer**, or the customer gets the days and the money.
 
+To resume the second kind: **Subscriptions** → **All** → the row's **⋯** → **Resume subscription**,
+with **Immediately**, **After successful payment** (a declined card leaves it paused) and **Reset
+the billing date to now** off, which keeps the team's one billing date. Within the paid month
+nothing is charged then; the amount shown is the next renewal's, with its date.
+
 ## When a card is declined
 
 1. A monthly payment fails. Stripe sends `invoice.payment_failed`, and the subscription's

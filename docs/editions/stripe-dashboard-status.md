@@ -236,11 +236,13 @@ are applied to the live project, and `stripe-webhook`, `billing`, `notify-admins
 - **Found with the other pause:** the ⋯ menu offers only **Pause subscription**; pause collection is
   a link inside its window. Pause subscription itself moved the period's end from 28 January to
   the moment of the pause, so the team dropped to Free at once and lost the Victorian pack. That's
-  against the rule (Pro until the end of the paid month). Fixed by migration **0023** (E6k), **not
-  applied yet**: M.D. applies it (`stripe.md` step 8, 17 and 18), then resumes Billing test 3 and
-  tries Pause subscription again.
-- Next: that, then **test 8** (adding with a declined card) on Billing test 3, then **test 7** (a
-  declined renewal), last because its simulation deletes the customer.
+  against the rule (Pro until the end of the paid month). Fixed by migration **0023** (E6k), which
+  M.D. applied the same day; its check was all as expected.
+- **Pause subscription, after 0023, passed:** resumed (billing date kept at 28 January, nothing
+  charged, the Victorian pack back by itself), then paused the same way again: "Pro ends on 28
+  January unless it's resumed.", still Pro with 1 seat and both packs, no new notice.
+- Next: resume it, then **test 8** (adding with a declined card) on Billing test 3, then **test 7**
+  (a declined renewal), last because its simulation deletes the customer.
 
 1. **New sandbox.** The sandbox M.D. made on 14 Nov was created before the live settings, so it
    lacks them. Create a new one, **Pemcora development**, with **Copy live account to sandbox**
