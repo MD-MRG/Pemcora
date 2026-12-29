@@ -665,8 +665,16 @@ anyone who types Stripe's public test card gets Pro for nothing.
    `STRIPE_WEBHOOK_SECRET`. The app then says "Paying for Pro isn't open yet." until the live
    ones go in (going live, step 5). The sandbox's webhook deliveries fail meanwhile, which is
    harmless. To test in the sandbox again, put its two back for as long as that takes.
-2. Delete the test teams (**Billing test 1** to **3**) in the app. Two of them hold a sandbox
-   customer, which the live key can't open. This should then list nothing:
+2. Delete the test teams (**Billing test 1** to **3**). Two of them hold a sandbox customer, which
+   the live key can't open. The app has no button for deleting a team, so in the **SQL Editor**:
+
+   ```sql
+   delete from public.teams where name in ('Billing test 1', 'Billing test 2', 'Billing test 3')
+   returning name;
+   ```
+
+   Everything in them goes too, for good; on 29 December they held no clients, visits or files.
+   This should then list nothing:
 
    ```sql
    select t.name, s.stripe_customer_id, s.stripe_subscription_id
@@ -674,8 +682,8 @@ anyone who types Stripe's public test card gets Pro for nothing.
     where s.stripe_customer_id is not null or s.stripe_subscription_id is not null;
    ```
 
-   Keep Billing test 1 if you want its second account for checking observers once the limits
-   are on, and delete it before anyone pays from it.
+   To check observers once the limits are on, invite a second account as an observer to the team
+   that makes the real purchase (going live, step 7), before refunding it.
 
 ## Going live (E6)
 
