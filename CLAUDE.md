@@ -15,6 +15,9 @@ Pages on every push to `main`.
 - Work through it phase by phase, in order. Before each step, read section 0, the
   section 2 rules the step refers to, and the step itself.
 - Parts marked **M.D.'s note** are decisions already made.
+- `docs/editions/stripe-dashboard-status.md` records what M.D. has set up by hand in the
+  Stripe Dashboard (live settings, 15 Nov 2026) and the pemcora.au domain. Read it with
+  `docs/editions/stripe.md` before any Stripe or website work.
 - `docs/editions/data-model.md` explains the drafted database. Where it and the plan
   differ, the plan wins.
 - `supabase/migrations/0006_editions.sql` and `0007_compliance_and_reports.sql` were

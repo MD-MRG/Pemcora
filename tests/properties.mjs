@@ -65,6 +65,7 @@ log('properties come by address, each under its owner', cards.map(c => `${c.addr
 const smith = cards[0]
 log('what\'s due comes overdue first, then soon, then later', smith.checks.map(c => c.state).join() === 'overdue,soon,ok' && smith.checks[0].label === 'Smoke alarm compliance inspection')
 log('…with its dates written out', smith.checks[0].nextDue === '1 November 2026' && smith.checks[0].lastDone === '1 November 2025')
+log('…and the last-done day kept as a date, for "Done again"', smith.checks[0].lastDoneOn === '2025-11-01')
 log('…leaving out a check switched off, and one for a property not here', smith.checks.length === 3 && !cards.some(c => c.checks.some(k => k.label === 'Somewhere else')))
 log('reports filed here come newest first; one not filed is nowhere', smith.reports.map(r => r.id).join() === 'r2,r3,r1' && !cards.some(c => c.reports.some(r => r.id === 'r9')))
 log('a business whose site files here by itself is named once, by its latest report', JSON.stringify(smith.selfFiling) === JSON.stringify([{ business: 'Sparky Co', deliveryId: 'r2' }]))

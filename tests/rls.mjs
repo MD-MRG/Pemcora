@@ -81,7 +81,7 @@ console.log(`  accounts: ${owner.email} / ${member.email} / ${outsider.email}\n`
 
 // ── The owner's team ─────────────────────────────────────────────────────────
 
-const created = await owner.sb.rpc('create_team', { p_name: 'RLS Test Team' })
+const created = await owner.sb.rpc('create_organisation', { p_name: 'RLS Test Team', p_account_type: 'provider', p_pack_id: 'av' })
 log(!created.error && !!created.data?.id, 'owner creates a team', created.error?.message)
 if (created.error) process.exit(1)
 const team = created.data
@@ -234,7 +234,7 @@ log(!joined.error, 'member joins with the invite code', joined.error?.message)
 
 // ── A different team must see nothing of this one ────────────────────────────
 
-const other = await outsider.sb.rpc('create_team', { p_name: 'Other Team' })
+const other = await outsider.sb.rpc('create_organisation', { p_name: 'Other Team', p_account_type: 'provider', p_pack_id: 'av' })
 log(!other.error, 'outsider creates their own team', other.error?.message)
 
 // Two separate properties, deliberately not conflated. Zero rows is the
@@ -284,7 +284,7 @@ log(!other.error, 'outsider creates their own team', other.error?.message)
   const anyTeam = { p_team_id: teamId }
   const closed = [
     ['all_members_overview', {}],
-    ['create_team', { p_name: 'Anon' }],
+    ['create_organisation', { p_name: 'Anon', p_account_type: 'provider', p_pack_id: 'av' }],
     ['is_team_admin', { _team_id: teamId }],
     ['is_team_member', { _team_id: teamId }],
     ['is_team_owner', { _team_id: teamId }],

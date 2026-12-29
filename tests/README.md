@@ -368,6 +368,111 @@ owner, with no reminder switches (31 checks).
 node tests/landlord-checks.mjs
 ```
 
+`stripe-webhook.mjs` is step E1b, in Node with no dev server, like `deliver-report.mjs`: it loads
+the function's own `index.ts` with stand-ins for `Deno`, Stripe's API and the database, and
+signs events with Node's own HMAC rather than the function's. Nothing is read or written for an
+event with no signature, another secret's, one changed after signing, or one over 5 minutes old
+(or ahead). Only the six events it listens to, and only subscription ones, are applied; the
+subscription is read fresh from Stripe with the secret key, in both of Stripe's API shapes. Its
+`apply_billing()` arguments are checked field by field (team from the subscription, Stripe's own
+status, Pro seats and packs by lookup key, period end, cancel date, when a payment was declined),
+and it's called with the service-role key. Every outcome `apply_billing()` keeps answers 200;
+Stripe or the database failing answers 500. No secret appears in what it logs (51 checks).
+
+```
+node tests/stripe-webhook.mjs
+```
+
+`billing.mjs` is step E1c, in Node with no dev server: `checkout.js`'s rules, then the function's
+own `index.ts` with stand-ins for `Deno`, the Supabase client (as the caller) and Stripe's API.
+Only owners and admins buy or manage, as `is_team_admin()` says; an admin check that answers
+nothing refuses too. Pro is per seat (1 to 200), a pack per team, and packs only with Pro; a
+comped team buys packs alone; a landlord buys Pro but no packs; a held pack isn't sold again; a
+team on a live subscription gets packs added to it pro rata, once a minute whatever the taps, and
+changes seats in the portal. Checkout carries the team on the session and the subscription, the
+team's customer when it has one, and no tax. Prices come from Stripe by lookup key, inactive ones
+left out. Stripe's own error stays in the log; no secret leaves the function (51 checks).
+
+```
+node tests/billing.mjs
+```
+
+`billing-app.mjs` is step E1d, in a browser with the billing function and Stripe's own pages answered
+by the test. `startUpgrade()` with stand-ins: Pro by the seat, a pack with Pro on Free and alone on
+Pro (added to the subscription, waited for, and said), seats and managing in the portal, the portal
+when the team is on Pro already, "not yet" when billing isn't set up, any other refusal in its own
+words, and the team it's for even when it's another. Coming back: cancelled says nothing was
+charged, done waits for the plan, and the word comes off the address. The billing card (owners and
+admins only): the plan, Pro's price for the seats chosen, packs with prices and the pick from
+sign-up, Upgrade to Pro and Manage billing going to Stripe, and saying so when billing isn't set up.
+The upgrade sheet going to Checkout, for Pro or the missing pack. Sign-up: add-on prices, Checkout
+for the new team with one seat and the add-on, and only noting them when billing isn't set up. And
+coming back from a cancelled Checkout in the app itself. Then step E4b, the declined-card banner:
+a member sees it with its deadline and is told an owner or admin can update the card; an owner
+and an admin get "Update the card", which opens the portal for the team; not set up, or refused,
+it says so in words and stays; and there's no banner when paying normally or past the deadline
+(52 checks). The page checks need
+`VITE_SUPABASE_URL` in `.env`, though nothing is sent there.
+
+```
+node tests/billing-app.mjs
+```
+
+`stripe-setup.mjs` is step E1e, in Node against a stand-in Stripe: nothing reaches Stripe. It holds
+`scripts/stripe-setup.mjs` to the catalogue (Pro and every pack but core, from the pack registry, at
+D1's prices, under the lookup keys the billing function and the webhook look for), to making a price
+AUD, monthly, tax-inclusive and only when missing, to reporting a wrong price without changing it, to
+`--check` making nothing, to the settings made by hand (account in Australia and AUD, the customer
+portal, the webhook endpoint and its six events), to refusing a live key unless asked, and to keeping
+the key out of errors and files (34 checks).
+
+```
+node tests/stripe-setup.mjs
+```
+
+`notify-admins.mjs` is step E5b, in Node with no dev server, like `stripe-webhook.mjs`: it loads the
+function itself, with stand-ins for the Supabase client, Resend and `Deno`. The emails: Pro ending
+with its date in Sydney and the open visits to finish, a declined card with its deadline and day 6
+as the last reminder, add-ons removed and why, an invitation cancelled for want of seats naming the
+person, a client turning off reminders, and any other kind still saying there's a notice; each with
+a link into the app and why it came; the pack names held to the registry; anything typed escaped
+in the HTML and kept to one line. The function: no secret, another or part of it, or anything but
+a POST is turned away with nothing read; its own secret, the email key or the app's address not
+set says so (no email key leaves the notices waiting); a run takes 25 with the service-role key,
+emails each notice once to its owners and admins (at most 50) with the notice's id as Resend's
+idempotency key, skips one with nobody to email, and records sent, no_recipients or failed with
+Resend's reason, or why it couldn't reach it; the notices not readable is a 500; and recording one
+failing doesn't stop the rest (45 checks).
+
+```
+node tests/notify-admins.mjs
+```
+
+`notices.mjs` is step E5c, in a browser with the Teams page mounted for a signed-in owner and the
+database answered by the test. Each kind of notice in one line (Pro ending with its date in
+Sydney, a declined card's deadline, add-ons removed and why, an invitation cancelled naming the
+person, a client turning off reminders, any other kind), and when it came. The Teams page lists the
+notices not dismissed, newest first, asking for just those; with the team's name when there are
+several, and a link to deal with it only on the team being worked in. Dismiss takes one off and
+records when, for that notice only; refused, it comes back in its place and says why. A link goes
+where it's dealt with; anything typed shows as text; no notices, or none to be had, shows no
+section and the page still works (21 checks). The page checks need `VITE_SUPABASE_URL` in `.env`,
+though nothing is sent there.
+
+```
+node tests/notices.mjs
+```
+
+`visit-site.mjs` is step E6, in Node with no dev server: a report shows the site as the visit was
+done at it (migration 0019). `siteAsVisited()` puts the visit's kept address over the site's
+current one and leaves the rest of the site alone; a visit with no copy yet (local mode, offline)
+uses the site as it is. The app reads `site` from the database, never sends it, and every report
+the visit page makes uses it (9 checks).
+
+```
+node tests/visit-site.mjs
+```
+
 `devices-e2e.mjs` is the live run for C5, like `offline-e2e.mjs`: not in `npm test`, and
 only run by M.D., with a test account, once 0010 is applied. It signs in four times, lists
 the logins, ends one from another and the rest at once, checks the ended ones can't renew

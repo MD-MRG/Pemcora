@@ -386,6 +386,10 @@ export class FakeServer {
         if (!this.findLocation(locationId)) {
           throw pg('23503', 'insert or update on table "visits" violates foreign key constraint')
         }
+        // An observer (E6e): the seat trigger refuses before anything else.
+        if (this.plan.worker === false) {
+          throw pg('PT403', 'You\'re an observer in this team: you can see its work but not change it. Ask the owner for a seat.', 'observer')
+        }
 
         // The pack and the dates are checked before the row goes in, and the
         // index answers as it goes in. Only then the counter, so joining an open

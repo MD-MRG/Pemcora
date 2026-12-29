@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo, useEffect, useRef, useSyncExternalStore } from 'react'
 // Aliased: `location` already means the site being worked on throughout this file.
 import { useLocation as useRouterLocation, useOutletContext } from 'react-router-dom'
-import { useCanManage, useEntitlements, useRoomTypes } from '../context/team.js'
+import { useCanManage, useCanWork, useEntitlements, useRoomTypes } from '../context/team.js'
 import Field from '../components/Field.jsx'
 import Notice from '../components/Notice.jsx'
 import AnswerInput from '../components/AnswerInput.jsx'
@@ -43,6 +43,7 @@ import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import SignOffDialog from '../components/SignOffDialog.jsx'
 import { downloadReport } from '../lib/report.js'
 import { downloadPdf } from '../lib/pdfDownload.js'
+import { siteAsVisited } from '../lib/visitSite.js'
 import { countReportPhotos } from '../lib/roomPhotoReport.js'
 import PhotoChoiceDialog from '../components/PhotoChoiceDialog.jsx'
 import { canSendReports, sendReport } from '../lib/sendReport.js'
@@ -50,7 +51,7 @@ import { SendDialog, SentNotice, SentReports } from './SendReport.jsx'
 import { isFail, MAIN, notesAwaitingTimeframe, sectionsForRoomType, siteFails, typeOf } from '../lib/testTypes.js'
 import { hasUnsavedWork, heldCount, heldVisits, outsideChanges, saveStatus, subscribe } from '../lib/cache.js'
 import { nextRevision, recordExport, setExportPreference } from '../lib/clientStore.js'
-import { refreshEntitlements, startNeedsUpgrade, usageLine, visitSheet } from '../lib/entitlements.js'
+import { OBSERVER_LINE, refreshEntitlements, startNeedsUpgrade, usageLine, visitSheet } from '../lib/entitlements.js'
 
 const fmt = iso => (iso ? new Date(iso).toLocaleDateString() : '')
 
@@ -75,9 +76,47 @@ function StatusChip({ status, fails }) {
 }
 
 /* ── The visit state card — one place, one primary action ─────────────────── */
-function VisitCard({ visit, roomCount, doneCount, progress, config, canManage, starting, usage, needsUpgrade, onStart, onContinue, onFinish, onExport, onExportPdf, canSend, sending, onSend, onTechnician, onReopen }) {
+// canWork false is an observer (E6f): they see the visit and open its rooms to read,
+// but start, finish, export, send and reopen nothing (2.7).
+function VisitCard({ visit, roomCount, doneCount, progress, config, canManage, canWork = true, starting, usage, needsUpgrade, onStart, onContinue, onFinish, onExport, onExportPdf, canSend, sending, onSend, onTechnician, onReopen }) {
   const open = visit && !visit.completedAt
   const startLabel = needsUpgrade ? 'Upgrade to start' : visit ? config.newLabel : config.startLabel
+
+  if (!canWork) {
+    return (
+      <section className="border-hair mb-4 rounded-xl border bg-white p-5 shadow-sm">
+        <h3 className="text-[15px] font-bold">
+          {!visit
+            ? config.emptyLine
+            : open
+              ? `${config.progressNoun} in progress`
+              : `Last visit completed ${fmt(visit.completedAt)}`}
+        </h3>
+        {visit && (
+          <p className="text-ink-soft mt-1 text-[13px] tabular-nums">
+            {open
+              ? `Started ${fmt(visit.startedAt)} · ${progress ?? `${doneCount} of ${roomCount} rooms complete`}`
+              : visit.exports?.length
+                ? `${visit.exports.length} report(s) exported`
+                : 'No report exported yet'}
+            {visit.technician ? ` · ${visit.technician}` : ''}
+          </p>
+        )}
+        <p className="text-ink-soft mt-3 text-[13px]">{OBSERVER_LINE}</p>
+        {open && (
+          <div className="mt-4">
+            <button
+              type="button"
+              onClick={onContinue}
+              className="border-hair text-ink min-h-[46px] rounded-lg border px-5 text-[14px] font-semibold hover:bg-slate-50"
+            >
+              View progress
+            </button>
+          </div>
+        )}
+      </section>
+    )
+  }
 
   return (
     <section className="border-hair mb-4 rounded-xl border bg-white p-5 shadow-sm">
@@ -321,7 +360,7 @@ function AddRoomForm({ floors, roomTypes, onAdd, onCancel }) {
 }
 
 /* ── Level 3 · visit overview ─────────────────────────────────────────────── */
-function VisitLevel({ client, location, config, canManage, onBack, onOpenRoom, onChanged }) {
+function VisitLevel({ client, location, config, canManage, canWork = true, onBack, onOpenRoom, onChanged }) {
   const [adding, setAdding] = useState(false)
   const [askExport, setAskExport] = useState(false)
   const [askFinish, setAskFinish] = useState(false)
@@ -414,7 +453,8 @@ function VisitLevel({ client, location, config, canManage, onBack, onOpenRoom, o
           ? nextRevision(visit) - 1
           : nextRevision(visit)
     const report = {
-      client, location, visit, rooms, revision, reportTitle: config.reportTitle,
+      // The address the visit was done at, not the site as it is now (0019).
+      client, location: siteAsVisited(location, visit), visit, rooms, revision, reportTitle: config.reportTitle,
       assets,
       settings: getSettings(),
     }
@@ -629,6 +669,7 @@ function VisitLevel({ client, location, config, canManage, onBack, onOpenRoom, o
           else setAskFinish(true)
         }}
         canManage={canManage}
+        canWork={canWork}
         onReopen={() => {
           setReopenError('')
           setAskReopen(true)
@@ -668,7 +709,7 @@ function VisitLevel({ client, location, config, canManage, onBack, onOpenRoom, o
         <ReportList visit={current} canManage={canManage} onDelete={r => setAskDeleteReport(r)} />
       )}
 
-      {adding ? (
+      {!canWork ? null : adding ? (
         <AddRoomForm
           floors={floors}
           roomTypes={roomTypes}
@@ -783,7 +824,7 @@ function VisitLevel({ client, location, config, canManage, onBack, onOpenRoom, o
 
       {itemTypes.length > 0 && (
         <div className="mt-4">
-          <EquipmentPanel client={client} location={location} rooms={rooms} types={itemTypes} onChanged={onChanged} />
+          <EquipmentPanel client={client} location={location} rooms={rooms} types={itemTypes} onChanged={onChanged} readOnly={!canWork} />
         </div>
       )}
 
@@ -967,7 +1008,7 @@ function TestRow({ test, value, reading, onAnswer, readOnly }) {
   )
 }
 
-function RoomLevel({ client, location, visit, roomId, rooms, readOnly, config, canManage, onBack, onOpenRoom, onChanged, onReopen }) {
+function RoomLevel({ client, location, visit, roomId, rooms, readOnly, observer = false, config, canManage, onBack, onOpenRoom, onChanged, onReopen }) {
   const index = rooms.findIndex(r => r.id === roomId)
   const room = rooms[index]
   const { setDetail } = useOutletContext()
@@ -1125,12 +1166,14 @@ function RoomLevel({ client, location, visit, roomId, rooms, readOnly, config, c
         {readOnly && (
           <div className="border-navy/20 bg-navy/5 text-navy mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-[13.5px]">
             <span>
-              {visit
-                ? 'This visit is finished — showing what it recorded. Start a new visit to make changes.'
-                : 'No visit has been started for this location yet. Start one to record results.'}
+              {observer
+                ? OBSERVER_LINE
+                : visit
+                  ? 'This visit is finished — showing what it recorded. Start a new visit to make changes.'
+                  : 'No visit has been started for this location yet. Start one to record results.'}
             </span>
             {/* The wall is hit here, so the way through it belongs here too. */}
-            {visit && canManage && (
+            {visit && canManage && !observer && (
               <button
                 type="button"
                 onClick={onReopen}
@@ -1309,7 +1352,10 @@ export default function WorkflowPage({ config }) {
   const [clientId, setClientId] = useState(from.clientId ?? null)
   const [locationId, setLocationId] = useState(from.locationId ?? null)
   const [roomId, setRoomId] = useState(from.roomId ?? null)
-  const canManage = useCanManage()
+  // An observer (E6f) reads everything and changes nothing: no reopening or
+  // deleting a report record either, which are writes.
+  const canWork = useCanWork()
+  const canManage = useCanManage() && canWork
 
   const refresh = useCallback(() => setClients(listClients()), [])
   const client = clients.find(c => c.id === clientId) ?? null
@@ -1347,7 +1393,8 @@ export default function WorkflowPage({ config }) {
           location={location}
           visit={visit}
           rooms={roomsWithStatus(client.id, location.id, visit)}
-          readOnly={!visit || !!visit.completedAt}
+          readOnly={!visit || !!visit.completedAt || !canWork}
+          observer={!canWork}
           config={config}
           canManage={canManage}
           onReopen={() => {
@@ -1370,7 +1417,7 @@ export default function WorkflowPage({ config }) {
     // still opens, showing the last visit's findings read-only — tapping a room
     // to review must never silently start a visit and blank every chip.
     const visit = currentVisit(visits)
-    const readOnly = !visit || !!visit.completedAt
+    const readOnly = !visit || !!visit.completedAt || !canWork
     const rooms = roomsWithStatus(client.id, location.id, visit)
     if (!rooms.some(r => r.id === roomId)) {
       setRoomId(null)
@@ -1386,6 +1433,7 @@ export default function WorkflowPage({ config }) {
           roomId={roomId}
           rooms={rooms}
           readOnly={readOnly}
+          observer={!canWork}
           config={config}
           canManage={canManage}
           onReopen={() => {
@@ -1412,6 +1460,7 @@ export default function WorkflowPage({ config }) {
         location={location}
         config={config}
         canManage={canManage}
+        canWork={canWork}
         onBack={() => {
           setLocationId(null)
           refresh()

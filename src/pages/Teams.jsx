@@ -8,12 +8,18 @@ import {
   revokeInvite,
   updateTeam,
   setMemberRole,
+  setMemberSeat,
   removeMember,
   moveMember,
   deleteAccount,
   getEntitlements,
+  getPrices,
+  listNotices,
+  dismissNotice,
 } from '../lib/api.js'
-import { seatSheet } from '../lib/entitlements.js'
+import { Link } from 'react-router-dom'
+import { payForAddons, payForPro, priceText, seatSheet } from '../lib/entitlements.js'
+import { noticeDate, noticeText } from '../lib/notices.js'
 import { classifySaveError } from '../lib/saveErrors.js'
 import Field from '../components/Field.jsx'
 import Notice from '../components/Notice.jsx'
@@ -47,6 +53,17 @@ function RoleBadge({ role }) {
   )
 }
 
+// A seat does field work; an observer reads only (E6e, M.D.'s note in 2.7).
+function SeatBadge({ seat }) {
+  return (
+    <span
+      className={`rounded-full border px-2 py-0.5 text-[11.5px] font-semibold ${seat ? 'border-pass/40 text-pass' : 'border-hair text-ink-soft'}`}
+    >
+      {seat ? 'Seat' : 'Observer'}
+    </span>
+  )
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // One team: its details, and the people it is still waiting on
 // ─────────────────────────────────────────────────────────────────────────────
@@ -57,6 +74,7 @@ function TeamCard({ team, active, onSwitch, onChanged, onProblem }) {
   const [description, setDescription] = useState(team.description)
   const [invites, setInvites] = useState(null)
   const [email, setEmail] = useState('')
+  const [asSeat, setAsSeat] = useState(true) // false: as an observer (E6f, Pro only)
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(null)
   const [copied, setCopied] = useState(false)
@@ -92,7 +110,7 @@ function TeamCard({ team, active, onSwitch, onChanged, onProblem }) {
     setBusy(true)
     setSent(null)
     try {
-      setSent(await sendInvite(team.id, email.trim()))
+      setSent(await sendInvite(team.id, email.trim(), { seat: asSeat }))
       setEmail('')
       setCopied(false)
       await loadInvites()
@@ -183,11 +201,25 @@ function TeamCard({ team, active, onSwitch, onChanged, onProblem }) {
               <div className="border-hair border-t pt-5">
                 <h4 className="text-[14px] font-bold">Invite someone</h4>
                 <p className="text-ink-soft mt-0.5 max-w-[62ch] text-[13px]">
-                  They join as a member once they have created an account and confirmed the
-                  address. Invitations last a week; after that you send a new one.
+                  They join as a member once they have created an account and confirmed the address.
+                  Invitations last a week; after that you send a new one. With a seat they do field
+                  work; an observer sees the team's work but changes nothing, and takes no seat
+                  (observers come with Pro).
                 </p>
 
                 <form onSubmit={invite} className="mt-3 flex flex-wrap items-end gap-2">
+                  <label className="block">
+                    <span className="text-ink-soft mb-1.5 block text-[12.5px] font-semibold">Joins</span>
+                    <select
+                      value={asSeat ? 'seat' : 'observer'}
+                      onChange={e => setAsSeat(e.target.value === 'seat')}
+                      aria-label="Joins with"
+                      className="border-hair min-h-[46px] rounded-lg border bg-white px-3 text-[14px]"
+                    >
+                      <option value="seat">With a seat</option>
+                      <option value="observer">As an observer</option>
+                    </select>
+                  </label>
                   <Field
                     label="Email"
                     type="email"
@@ -248,7 +280,10 @@ function TeamCard({ team, active, onSwitch, onChanged, onProblem }) {
                       >
                         <span className="min-w-0">
                           <b className="block truncate text-[13.5px]">{i.email}</b>
-                          <span className="text-ink-soft text-[12px]">{daysLeft(i.expiresAt)}</span>
+                          <span className="text-ink-soft text-[12px]">
+                            {i.seat === false ? 'As an observer · ' : ''}
+                            {daysLeft(i.expiresAt)}
+                          </span>
                         </span>
                         <button
                           type="button"
@@ -324,6 +359,27 @@ function MemberRow({ member, teams, isOwnerOf, isSelf, onChanged, onProblem }) {
             <RoleBadge role={member.role} />
           )}
         </td>
+        <td className="px-3 py-3 whitespace-nowrap">
+          <SeatBadge seat={member.hasSeat !== false} />
+          {/* The owner's alone, their own seat included (D13: a Free team's one seat can be given away). */}
+          {isOwnerOf && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                run(
+                  () => setMemberSeat(member.teamId, member.userId, member.hasSeat === false),
+                  onChanged,
+                  teams.find(t => t.id === member.teamId),
+                )
+              }
+              aria-label={`${member.hasSeat === false ? 'Give a seat to' : 'Take the seat from'} ${member.email} in ${member.teamName}`}
+              className="border-hair text-ink ml-2 min-h-[34px] rounded-lg border px-2.5 text-[12px] font-semibold hover:bg-slate-50 disabled:opacity-55"
+            >
+              {member.hasSeat === false ? 'Give a seat' : 'Take the seat'}
+            </button>
+          )}
+        </td>
         <td className="px-3 py-3 text-right whitespace-nowrap">
           {editable && (
             <>
@@ -354,7 +410,7 @@ function MemberRow({ member, teams, isOwnerOf, isSelf, onChanged, onProblem }) {
 
       {confirming === 'remove' && (
         <tr>
-          <td colSpan={4} className="p-0">
+          <td colSpan={5} className="p-0">
             <ConfirmDialog
               title={`Remove ${member.email} from ${member.teamName}?`}
               confirmLabel="Remove"
@@ -385,7 +441,7 @@ function MemberRow({ member, teams, isOwnerOf, isSelf, onChanged, onProblem }) {
 
       {confirming === 'delete' && (
         <tr>
-          <td colSpan={4} className="p-0">
+          <td colSpan={5} className="p-0">
             <ConfirmDialog
               title={`Delete ${member.email}?`}
               confirmLabel="Delete this account"
@@ -411,7 +467,7 @@ function MemberRow({ member, teams, isOwnerOf, isSelf, onChanged, onProblem }) {
 
       {confirming === 'move' && (
         <tr>
-          <td colSpan={4} className="p-0">
+          <td colSpan={5} className="p-0">
             <ConfirmDialog
               title={`Move ${member.email} to another team?`}
               confirmLabel="Move"
@@ -456,6 +512,84 @@ function MemberRow({ member, teams, isOwnerOf, isSelf, onChanged, onProblem }) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * What the database has told the owners and admins (build plan E5c): an
+ * invitation cancelled for want of seats, a client turning off reminders,
+ * add-ons removed, Pro ending, a payment that didn't go through. Each is emailed
+ * to them too (E5b). Shown until dismissed; the database only lets a person see
+ * the notices of teams they own or run.
+ */
+// A notice's link (Settings, Checks due) opens the team being worked in, so it's
+// offered on that team's notices only; another team's says which team it is.
+function TeamNotices({ teams, activeId, onProblem }) {
+  const [notices, setNotices] = useState([])
+
+  useEffect(() => {
+    let alive = true
+    listNotices()
+      .then(list => alive && setNotices(list))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  if (notices.length === 0) return null
+  const names = new Map(teams.map(t => [t.id, t.name]))
+  const several = teams.length > 1
+
+  async function dismiss(notice) {
+    setNotices(list => list.filter(n => n.id !== notice.id))
+    try {
+      await dismissNotice(notice.id)
+    } catch (e) {
+      setNotices(list => [notice, ...list.filter(n => n.id !== notice.id)].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))))
+      onProblem(e)
+    }
+  }
+
+  return (
+    <section className="border-hair rounded-xl border bg-white p-6" aria-label="Notices">
+      <h2 className="text-[19px] font-bold tracking-[-.01em]">Notices</h2>
+      <p className="text-ink-soft mt-1 max-w-[68ch] text-[14px]">
+        For the teams you own or run. Each one is emailed to their owners and admins too.
+      </p>
+      <ul className="m-0 mt-4 flex list-none flex-col gap-3 p-0">
+        {notices.map(n => {
+          const said = noticeText(n)
+          return (
+            <li key={n.id} className="border-hair flex flex-wrap items-start gap-3 rounded-lg border px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-[14px] leading-snug font-semibold">{said.title}</p>
+                <p className="text-ink-soft mt-1 text-[12.5px]">
+                  {several && `${names.get(n.teamId) ?? 'Another team'} · `}
+                  {noticeDate(n.createdAt)}
+                  {said.link && n.teamId === activeId && (
+                    <>
+                      {' · '}
+                      <Link to={said.link.to} className="text-navy font-semibold underline-offset-2 hover:underline">
+                        {said.link.label}
+                      </Link>
+                    </>
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => dismiss(n)}
+                aria-label={`Dismiss: ${said.title}`}
+                className="border-hair text-navy min-h-[36px] rounded-lg border bg-white px-3 text-[13px] font-semibold hover:bg-slate-50"
+              >
+                Dismiss
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
 export default function Teams() {
   const { session, user } = useAuth()
   const { teams, team, isAdmin, refresh, createOrganisation, setActiveTeam } = useTeam()
@@ -465,7 +599,21 @@ export default function Teams() {
   const [newDescription, setNewDescription] = useState('')
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState(0) // starts the questions again for the next team
+  // A second Free team of a kind, refused (D11): the choice, to make it on Pro instead.
+  const [oneFree, setOneFree] = useState(null)
   const [sheet, setSheet] = useState(null)
+  // Add-ons' prices for a new team, from Stripe (E1d). Null while they aren't on sale.
+  const [prices, setPrices] = useState(null)
+  useEffect(() => {
+    if (!session) return undefined
+    let alive = true
+    getPrices()
+      .then(p => alive && setPrices(p?.pro ? p : null))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [session])
 
   // A team with no seat left gets the upgrade sheet, told by the code and never the
   // message. Anything else says what went wrong. `intoTeam` is the team that refused.
@@ -475,7 +623,7 @@ export default function Teams() {
       return
     }
     const plan = intoTeam ? await getEntitlements(intoTeam.id).catch(() => null) : null
-    setSheet(seatSheet(intoTeam?.name, plan))
+    setSheet(seatSheet(intoTeam?.name, plan, intoTeam?.id ?? null))
   }, [])
 
   const loadMembers = useCallback(async () => {
@@ -518,23 +666,36 @@ export default function Teams() {
     )
   }
 
-  async function create(choice) {
+  async function create(choice, { forPro = false } = {}) {
     setCreating(true)
     setProblem('')
-    const { error } = await createOrganisation({
+    setOneFree(null)
+    const { data, error } = await createOrganisation({
       name: newName.trim(),
       description: newDescription.trim(),
       ...choice,
+      forPro,
     })
     setCreating(false)
     if (error) {
-      setProblem(error.message)
+      // One Free team per person per trade (D11, E6h): offer to make this one on Pro.
+      if (error.hint === 'one_free_team') setOneFree({ choice, message: error.message })
+      else setProblem(error.message)
       return
     }
     setNewName('')
     setNewDescription('')
     setCreated(n => n + 1)
     await loadMembers()
+    if (forPro) {
+      // Made to be paid for: straight to Checkout, one seat and any add-ons.
+      const { outcome, message } = await payForPro(data?.id, choice.addons)
+      if (outcome === 'not-yet') setProblem('The team was made, but paying for Pro isn’t open yet. Until it is, it has no free inspection.')
+      else if (outcome === 'refused') setProblem(`The team was made, but Checkout didn’t open: ${message}`)
+      return
+    }
+    // Add-ons picked: off to Checkout for Pro and those packs (E1d).
+    if (prices) await payForAddons(data?.id, choice.addons)
   }
 
   return (
@@ -552,6 +713,8 @@ export default function Teams() {
           </button>
         </Notice>
       )}
+
+      <TeamNotices teams={teams} activeId={team?.id} onProblem={e => setProblem(e.message)} />
 
       <section>
         <h2 className="text-[19px] font-bold tracking-[-.01em]">Your teams</h2>
@@ -598,18 +761,48 @@ export default function Teams() {
             <TeamChoices
               key={created}
               busy={creating}
+              prices={prices}
               canConfirm={!!newName.trim()}
-              onConfirm={create}
+              onConfirm={choice => create(choice)}
             />
           </div>
+          {oneFree && (
+            <div className="sm:col-span-2">
+              <Notice blocked title={oneFree.message}>
+                <p>
+                  A team made on Pro goes straight to Checkout: one seat
+                  {prices?.pro ? ` at ${priceText(prices.pro)} a month` : ''}, and any add-ons you picked. Until it’s
+                  paid for it has no free inspection.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={creating || !newName.trim()}
+                    onClick={() => create(oneFree.choice, { forPro: true })}
+                    className="bg-navy min-h-[42px] rounded-lg px-4 text-[13.5px] font-semibold text-white hover:bg-[#24486e] disabled:opacity-55"
+                  >
+                    {creating ? 'Making it…' : 'Make it on Pro'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOneFree(null)}
+                    className="border-hair text-navy min-h-[42px] rounded-lg border bg-white px-4 text-[13.5px] font-semibold hover:bg-slate-50"
+                  >
+                    Not now
+                  </button>
+                </div>
+              </Notice>
+            </div>
+          )}
         </div>
       </section>
 
       <section className="border-hair rounded-xl border bg-white p-6">
         <h2 className="text-[19px] font-bold tracking-[-.01em]">Accounts</h2>
         <p className="text-ink-soft mt-1 max-w-[62ch] text-[14px]">
-          Everyone in the teams you administer. Role, removal and moving are the owner's alone —
-          an admin sees the list but cannot change who is on it.
+          Everyone in the teams you administer. Role, seats, removal and moving are the owner's
+          alone — an admin sees the list but cannot change who is on it. With a seat, someone does
+          field work; an observer sees the team's work but changes nothing.
         </p>
 
         <div className="mt-4 -mx-2 overflow-x-auto">
@@ -619,6 +812,7 @@ export default function Teams() {
                 <th className="px-3 pb-2">Account</th>
                 <th className="px-3 pb-2">Team</th>
                 <th className="px-3 pb-2">Role</th>
+                <th className="px-3 pb-2">Seat</th>
                 <th className="px-3 pb-2" />
               </tr>
             </thead>

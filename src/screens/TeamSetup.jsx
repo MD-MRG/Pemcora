@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '../context/auth.js'
 import { useTeam } from '../context/team.js'
 import Notice from '../components/Notice.jsx'
 import TeamChoices from '../components/TeamChoices.jsx'
 import GateLayout from './GateLayout.jsx'
+import { getPrices } from '../lib/api.js'
+import { payForAddons } from '../lib/entitlements.js'
 
 // A team's first question used to be its name, and then nothing at all: the name can
 // be changed on the Teams page, so the team was created without asking. What it does
@@ -33,6 +35,17 @@ export default function TeamSetup({ opening }) {
   const { createOrganisation } = useTeam()
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
+  // Add-ons' prices, from Stripe (E1d). Null while they aren't on sale.
+  const [prices, setPrices] = useState(null)
+  useEffect(() => {
+    let alive = true
+    getPrices()
+      .then(p => alive && setPrices(p?.pro ? p : null))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
 
   return (
     <GateLayout
@@ -56,17 +69,20 @@ export default function TeamSetup({ opening }) {
         <TeamChoices
           opening={opening}
           busy={busy}
+          prices={prices}
           onConfirm={async choice => {
             setBusy(true)
             setProblem('')
             // On success TeamContext refreshes and the gate lets the app through, so
             // there is no success state to render here.
-            const { error } = await createOrganisation({
+            const { data, error } = await createOrganisation({
               name: defaultTeamName(user?.email),
               ...choice,
             })
             setBusy(false)
-            if (error) setProblem(error.message)
+            if (error) return setProblem(error.message)
+            // Add-ons picked: off to Checkout for Pro and those packs (E1d).
+            if (prices) await payForAddons(data?.id, choice.addons)
           }}
         />
       </div>

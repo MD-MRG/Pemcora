@@ -6,6 +6,8 @@ import Notice from '../components/Notice.jsx'
 import FloorsEditor from '../components/FloorsEditor.jsx'
 import { RoomPhotosToggle } from '../components/RoomPhotos.jsx'
 import ClientCard from '../components/ClientCard.jsx'
+import { useCanWork } from '../context/team.js'
+import { OBSERVER_LINE } from '../lib/entitlements.js'
 import { BackBar, ClientsTable, LocationsTable } from '../components/ClientBrowser.jsx'
 import {
   listClients,
@@ -240,6 +242,16 @@ export default function EditClient() {
 
   const refresh = useCallback(() => setClients(listClients()), [])
   const client = clients.find(c => c.id === clientId) ?? null
+  const canWork = useCanWork()
+
+  // An observer (E6f) changes nothing; the database would refuse it anyway.
+  if (!canWork) {
+    return (
+      <div className="p-4 sm:p-6">
+        <Notice title={OBSERVER_LINE} />
+      </div>
+    )
+  }
 
   if (!client) {
     return (

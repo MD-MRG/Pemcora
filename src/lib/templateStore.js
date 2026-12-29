@@ -58,7 +58,7 @@ const isBlank = t => !t || Object.keys(t).length === 0
 // Each workflow owns its own copy, so editing Maintenance never touches
 // Commissioning even though they start out nearly identical.
 //
-// create_team leaves the three rows empty rather than seeding them, so the
+// A new team's template rows start empty rather than seeded, so the
 // first read fills them in. If a plain member gets there first the write is
 // refused by RLS — the template is still correct in memory for their session,
 // and the next admin to open the app persists it.

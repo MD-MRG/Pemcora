@@ -88,6 +88,7 @@ const treeVisit = v => ({
   startedAt: v.startedAt,
   completedAt: v.completedAt,
   firstCompletedAt: v.firstCompletedAt,
+  site: v.site ?? null,
   exportPreference: v.exportPreference,
   siteResults: v.siteResults ?? {},
   outcome: v.outcome ?? null,
@@ -124,6 +125,7 @@ const HELD_MESSAGE = {
   correction: () =>
     'A correction to an earlier visit is still open at this site. Finish that first, then try again.',
   upgrade: e => e?.message ?? 'The plan refused this visit.',
+  observer: () => "You're an observer in this team. It saves once the owner gives you a seat.",
   date: e => e?.message ?? 'The database refused the date on this visit.',
 }
 

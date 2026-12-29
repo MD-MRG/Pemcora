@@ -11,6 +11,7 @@ import { getTemplate } from '../lib/templateStore.js'
 import { isFail, noteKey, scopeOf, typeOf } from '../lib/testTypes.js'
 import { gapLines, itemsFor, siteSectionsOf } from '../lib/siteStep.js'
 import { replacementOf } from '../lib/equipment.js'
+import { OBSERVER_LINE } from '../lib/entitlements.js'
 import { outsideChanges, subscribe } from '../lib/cache.js'
 import { assetTypeLabel, assetTypeNoun, assetTypePlural } from '../data/packs/shared/assetTypes.js'
 
@@ -123,7 +124,7 @@ function ReplaceNote({ item, assets, rooms, name, canReplace, open, onOpen, onCa
   )
 }
 
-export default function SiteStep({ client, location, visit, rooms, readOnly, config, canManage, onBack, onChanged, onReopen }) {
+export default function SiteStep({ client, location, visit, rooms, readOnly, observer = false, config, canManage, onBack, onChanged, onReopen }) {
   const { setDetail } = useOutletContext()
   useEffect(() => {
     setDetail('Whole site')
@@ -271,11 +272,13 @@ export default function SiteStep({ client, location, visit, rooms, readOnly, con
         {readOnly && (
           <div className="border-navy/20 bg-navy/5 text-navy mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-[13.5px]">
             <span>
-              {visit
-                ? 'This visit is finished — showing what it recorded. Start a new visit to make changes.'
-                : 'No visit has been started for this location yet. Start one to record results.'}
+              {observer
+                ? OBSERVER_LINE
+                : visit
+                  ? 'This visit is finished — showing what it recorded. Start a new visit to make changes.'
+                  : 'No visit has been started for this location yet. Start one to record results.'}
             </span>
-            {visit && canManage && (
+            {visit && canManage && !observer && (
               <button
                 type="button"
                 onClick={onReopen}

@@ -96,7 +96,10 @@ const plan = (over = {}) => ({
   log('nor when nothing is known', !ent.startNeedsUpgrade(null, 'maintenance'))
   log('without the pack it does', ent.startNeedsUpgrade(plan({ packs: ['core'] }), 'maintenance'))
   log('but not with the limits off', !ent.startNeedsUpgrade(plan({ enforced: false, packs: ['core'] }), 'maintenance'))
-  log('and never for a core workflow', !ent.startNeedsUpgrade(plan({ packs: ['core'] }), 'custom'))
+  log('a core workflow (Custom List) on Free: it does, since E6g', ent.startNeedsUpgrade(plan({ packs: ['core'] }), 'custom'))
+  log('…but not on Pro, nor with the limits off',
+    !ent.startNeedsUpgrade(plan({ packs: ['core'], isPro: true, visitLimit: null }), 'custom')
+    && !ent.startNeedsUpgrade(plan({ packs: ['core'], enforced: false }), 'custom'))
 }
 
 // ── The banners ─────────────────────────────────────────────────────────────
@@ -139,7 +142,10 @@ const plan = (over = {}) => ({
   const full = ent.seatSheet('Northpoint', { isPro: false })
   log('a full team says which', full.title === 'Northpoint is full', full.title)
   log('on Free it offers Pro', full.action === 'Upgrade to Pro' && full.adds.length > 0)
-  log('on Pro it offers seats', ent.seatSheet('Northpoint', { isPro: true }).action === 'Add seats')
+  log('on Pro it offers a seat more than it has (E6f)',
+    ent.seatSheet('Northpoint', { isPro: true, seatLimit: 3 }).action === 'Add a seat'
+    && ent.seatSheet('Northpoint', { isPro: true, seatLimit: 3 }, 't').intent.seats === 4
+    && ent.seatSheet('Northpoint', { isPro: true, seatLimit: 3 }, 't').intent.kind === 'seats')
   log('and doesn\'t promise anything entered is kept, as nothing was', !full.kept)
 }
 
@@ -451,8 +457,11 @@ try {
       (await dialog(page).getByRole('button', { name: 'Not now' }).count()) === 1)
 
     await dialog(page).getByRole('button', { name: 'Upgrade to Pro' }).click()
-    log('until checkout exists, Upgrade to Pro says so',
-      await until(async () => /isn't available yet/.test(await dialogText(page))))
+    // E1d: it asks the billing function, which nothing here answers (the suite turns
+    // every outside request away), so it says what's missing. tests/billing-app.mjs
+    // has Checkout itself.
+    log('with billing out of reach, Upgrade to Pro says so',
+      await until(async () => /Billing needs a connection|isn't available yet/.test(await dialogText(page))))
     await dialog(page).getByRole('button', { name: 'Not now' }).click()
     log('Not now closes it', await until(async () => (await dialogs(page)) === 0))
     log('and nothing has opened', (await page.getByRole('button', { name: /^Continue$/ }).count()) === 0)
@@ -828,7 +837,7 @@ try {
 
       teamsAnswers = { 'send-invite': full, team_entitlements: { status: 200, body: { is_pro: true, packs: ['core'] } } }
       await invite()
-      log('on Pro it offers seats', await until(async () => (await dialogs(page)) === 1 && (await dialog(page).getByRole('button', { name: 'Add seats' }).count()) === 1))
+      log('on Pro it offers seats', await until(async () => (await dialogs(page)) === 1 && (await dialog(page).getByRole('button', { name: 'Add a seat' }).count()) === 1))
       await dialog(page).getByRole('button', { name: 'Not now' }).click()
 
       teamsAnswers = { 'send-invite': { status: 400, body: { error: 'They could upgrade to Pro, but that person is already in this team' } } }

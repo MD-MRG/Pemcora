@@ -13,7 +13,8 @@ import { expiryState, itemName, itemSummary, replacementOf, showDate } from '../
 // removes it and adds the new one in its place.
 //
 //   types   the item types the workflow's list tests, in its order
-export default function EquipmentPanel({ client, location, rooms, types, onChanged }) {
+//   readOnly  an observer (E6f): the list, and nothing to change
+export default function EquipmentPanel({ client, location, rooms, types, onChanged, readOnly = false }) {
   // { id } editing an item, { replace: id } replacing it, or { assetType } adding one.
   const [open, setOpen] = useState(null)
   const [askRemove, setAskRemove] = useState(null)
@@ -91,8 +92,9 @@ export default function EquipmentPanel({ client, location, rooms, types, onChang
                   <li key={asset.id}>
                     <button
                       type="button"
+                      disabled={readOnly}
                       onClick={() => setOpen({ id: asset.id })}
-                      aria-label={`Edit ${itemName(asset, i)}`}
+                      aria-label={readOnly ? itemName(asset, i) : `Edit ${itemName(asset, i)}`}
                       className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-slate-50"
                     >
                       <span className="min-w-0">
@@ -113,7 +115,7 @@ export default function EquipmentPanel({ client, location, rooms, types, onChang
               )}
             </ul>
 
-            {open?.assetType === type ? (
+            {readOnly ? null : open?.assetType === type ? (
               form({ assetType: type }, `Add ${assetTypeNoun(type)}`, patch => {
                 addAsset(client.id, location.id, { assetType: type, ...patch })
                 done()

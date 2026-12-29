@@ -60,6 +60,16 @@ const SUITES = [
   'reports',
   'properties',
   'landlord-checks',
+  'stripe-webhook',
+  'billing',
+  'billing-app',
+  'stripe-setup',
+  'notify-admins',
+  'notices',
+  'visit-site',
+  'observers',
+  'seats-app',
+  'free-teams-app',
 ]
 
 // Fail fast and clearly. Without this, every suite times out one after another

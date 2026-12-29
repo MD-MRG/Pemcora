@@ -183,6 +183,10 @@ const visitFromRow = r => ({
   // Set once a visit has been completed. On an open visit, that makes it a
   // correction being made to an earlier inspection, not a new one.
   firstCompletedAt: r.first_completed_at ?? null,
+  // The site as it was when the visit was done (0019): the database copies it at
+  // the start and keeps it, so a report shows where the inspection happened even
+  // after the site is edited. Never sent back.
+  site: r.site ?? null,
   createdBy: r.created_by,
   exportPreference: r.export_preference ?? null,
   // The whole-site step: sections done once per visit, and those repeated for
@@ -298,7 +302,7 @@ export async function saveTemplate(teamId, kind, template) {
   return data[0].template
 }
 
-// create_team leaves the three template rows empty on purpose — the pack files
+// A new team's template rows start empty on purpose — the pack files
 // in src/data/packs/ are the single source of truth, and the app seeds from them on
 // first load. Anything already filled in is left alone, so this is safe to call
 // on every boot and two technicians starting at once cannot clobber each other.
@@ -357,6 +361,14 @@ export async function getEntitlements(teamId) {
     isPro: !!data.is_pro,
     seatLimit: data.seat_limit ?? null,
     seatsUsed: Number(data.seats_used ?? 0),
+    // E6e/E6f: a seat to do field work. A database without 0020 says nothing, and
+    // nothing said means a seat, as every member had one before.
+    seatsHeld: Number(data.seats_held ?? data.seats_used ?? 0),
+    hasSeat: data.has_seat ?? true,
+    worker: data.worker ?? true,
+    pausedUntil: data.paused_until ?? null,
+    // E6g/E6h: no free inspection here because another Free team of the owner's has it.
+    freeElsewhere: !!data.free_elsewhere,
     visitLimit: data.visit_limit ?? null,
     visitsUsed: Number(data.visits_used ?? 0),
     packs: data.packs ?? ['core'],
@@ -368,6 +380,81 @@ export async function getEntitlements(teamId) {
     starterInUse: !!data.starter_in_use,
     roomPhotos,
   }
+}
+
+// ── Billing (E1d): the `billing` Edge Function (E1c) ──────────────────────────
+
+/**
+ * Asks the billing function. Its refusals keep their code (`not_admin`,
+ * `use_portal`, `packs_need_pro`, …). A function that isn't deployed yet reads as
+ * `not_set_up`, and no signal as `offline`, so the page can say so plainly.
+ */
+async function billing(body) {
+  if (!supabase) throw Object.assign(new Error('Upgrading isn’t available yet.'), { code: 'not_set_up' })
+  let data
+  let error
+  try {
+    ;({ data, error } = await supabase.functions.invoke('billing', { body: { ...body, appUrl: emailRedirectUrl() } }))
+  } catch (e) {
+    error = e
+  }
+  if (!error) return data
+  const said = await error.context?.json?.().catch(() => null)
+  if (said?.error) throw Object.assign(new Error(said.error), { code: said.code ?? null })
+  if (navigator.onLine === false || error.name === 'FunctionsFetchError' || error.name === 'FunctionsRelayError') {
+    throw Object.assign(new Error('Billing needs a connection.'), { code: 'offline' })
+  }
+  if (error.context?.status === 404) throw Object.assign(new Error('Upgrading isn’t available yet.'), { code: 'not_set_up' })
+  throw error
+}
+
+/** What Pro and each pack cost, from Stripe: { currency, pro, packs: { id: amount } }, in cents. */
+export const getPrices = () => billing({ action: 'prices' })
+
+/** Checkout for Pro (seats) and packs, or packs added to the team's subscription: { url } or { added }. */
+export const startCheckout = (teamId, { seats = null, packs = [] } = {}) =>
+  billing({ action: 'checkout', teamId, seats, packs })
+
+/** Stripe's customer portal for the team: { url }. */
+export const openBillingPortal = teamId => billing({ action: 'portal', teamId })
+
+/** The number of Pro seats (E6d): more is charged at once; fewer no lower than the people holding them. { seats }. */
+export const changeSeats = (teamId, seats) => billing({ action: 'seats', teamId, seats })
+
+/** The packs the team picked at sign-up, before billing existed (B5). */
+export async function wantedAddons(teamId) {
+  const { data, error } = await supabase.from('teams').select('addons_wanted').eq('id', teamId).maybeSingle()
+  if (error) throw error
+  return data?.addons_wanted ?? []
+}
+
+// ── Team notices (E5c) ───────────────────────────────────────────────────────
+
+/**
+ * The notices not dismissed yet, newest first, for every team the person owns or
+ * runs: the database shows each team's notices to its owners and admins only.
+ */
+export async function listNotices() {
+  const { data, error } = await supabase
+    .from('team_notices')
+    .select('id, team_id, kind, payload, created_at')
+    .is('read_at', null)
+    .order('created_at', { ascending: false })
+    .limit(50)
+  if (error) throw error
+  return (data ?? []).map(n => ({
+    id: n.id,
+    teamId: n.team_id,
+    kind: n.kind,
+    payload: n.payload ?? {},
+    createdAt: n.created_at,
+  }))
+}
+
+/** Dismissed: read_at is the one thing an owner or admin may change on a notice. */
+export async function dismissNotice(id) {
+  const { error } = await supabase.from('team_notices').update({ read_at: new Date().toISOString() }).eq('id', id)
+  if (error) throw error
 }
 
 // Owner or admin. Refused with the plan's code once the old pack has been used.
@@ -391,6 +478,7 @@ export async function listMembers(teamId) {
     email: m.email,
     role: m.role,
     joinedAt: m.joined_at,
+    hasSeat: m.has_seat ?? true, // E6f; nothing said is a seat
   }))
 }
 
@@ -428,7 +516,15 @@ export async function listAllMembers() {
     teamName: m.team_name,
     role: m.role,
     joinedAt: m.joined_at,
+    // E6f. Nothing said (a database without 0020) is a seat, as everyone had one.
+    hasSeat: m.has_seat ?? true,
   }))
+}
+
+/** The owner gives or takes a member's seat (E6e). Giving one when every seat is taken is refused with the plan's code. */
+export async function setMemberSeat(teamId, userId, seat) {
+  const { error } = await supabase.rpc('set_member_seat', { p_team_id: teamId, p_user_id: userId, p_seat: !!seat })
+  if (error) throw error
 }
 
 // Owner of both teams, and never a team's own owner. Their clients and visits
@@ -460,8 +556,10 @@ export async function removeMember(teamId, userId) {
 
 // A new team that knows what it is. All six arguments, because the sign-up function
 // is the overload in 0008 that takes all six.
-export async function createOrganisation({ name, description, accountType, packId, state, addons }) {
-  const { data, error } = await supabase.rpc('create_organisation', {
+// `forPro` (E6h): the person already has a Free team of this kind (D11), and this one
+// goes straight to Checkout. Made anyway; no free inspection until it's paid (0021).
+export async function createOrganisation({ name, description, accountType, packId, state, addons, forPro = false }) {
+  const { data, error } = await supabase.rpc(forPro ? 'create_organisation_for_pro' : 'create_organisation', {
     p_name: name,
     p_account_type: accountType,
     p_pack_id: packId ?? null,
@@ -492,14 +590,18 @@ const inviteFromRow = i => ({
   createdAt: i.created_at,
   expiresAt: i.expires_at,
   acceptedAt: i.accepted_at,
+  // E6e: for a seat, or as an observer. Nothing said is a seat.
+  seat: i.seat ?? true,
 })
 
 // Returns the token as well as the row: whoever asked for the invitation is
-// the one who has to deliver it.
-export async function createInvite(teamId, email) {
+// the one who has to deliver it. `seat` false invites an observer (Pro only, E6e);
+// only then is it sent, so a database without 0020 is asked as before.
+export async function createInvite(teamId, email, seat = true) {
   const { data, error } = await supabase.rpc('create_invite', {
     p_team_id: teamId,
     p_email: email,
+    ...(seat ? {} : { p_seat: false }),
   })
   if (error) throw error
   return inviteFromRow(data)
@@ -517,10 +619,10 @@ export async function createInvite(teamId, email) {
  * Always returns { link, emailed }: the caller says "emailed to them" or "send
  * them this" from the same shape, and never claims an email that did not go.
  */
-export async function sendInvite(teamId, email) {
+export async function sendInvite(teamId, email, { seat = true } = {}) {
   try {
     const { data, error } = await supabase.functions.invoke('send-invite', {
-      body: { teamId, email, appUrl: emailRedirectUrl() },
+      body: { teamId, email, appUrl: emailRedirectUrl(), ...(seat ? {} : { seat: false }) },
     })
     // A non-2xx carries our own { error } body, which is the useful message —
     // FunctionsHttpError's own text is only ever "non-2xx status code". The code and
@@ -538,7 +640,7 @@ export async function sendInvite(teamId, email) {
     // A refusal — not an admin, address already in the team — is a real answer
     // and has to surface, not be quietly retried into the same refusal.
     if (e instanceof Error && !/fetch|network|Failed to send|not found/i.test(e.message)) throw e
-    const invite = await createInvite(teamId, email)
+    const invite = await createInvite(teamId, email, seat)
     return { link: inviteUrl(invite.token), emailed: false, email: invite.email }
   }
 }
