@@ -257,8 +257,9 @@ are applied to the live project, and `stripe-webhook`, `billing`, `notify-admins
     `older`, changing nothing, as designed.
   - Not seen by hand: the banner as a member who can't manage billing (`tests/billing-app.mjs`
     covers it).
-- **All ten tests have passed.** Next: merge `main` into the branch, run every test, and open the
-  Phase E pull request; then `stripe.md`'s going live, with the limits switched on last.
+- **All ten tests have passed**, and `main` (room photos) is merged into the branch, every suite
+  passing. Next: the Phase E pull request, and before it's merged, the sandbox's two secrets out of
+  Supabase (`stripe.md`, "Before the Phase E pull request is merged"); then `stripe.md`'s going live, with the limits switched on last.
 
 1. **New sandbox.** The sandbox M.D. made on 14 Nov was created before the live settings, so it
    lacks them. Create a new one, **Pemcora development**, with **Copy live account to sandbox**

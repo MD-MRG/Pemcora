@@ -466,13 +466,15 @@ One at a time, in order:
     `enforced` false.
 17. **New query** again. Paste the whole of `supabase/migrations/0023_paused_subscription.sql`,
     select nothing, **Run**. A subscription paused in Stripe keeps Pro until the end of the month
-    it paid for, whichever pause was used. (0022 is room photos, made on another branch.)
+    it paid for, whichever pause was used. (0022 is room photos,
+    applied with its own pull request.)
 18. The last result should show `webhook_can_call` true, `others_cannot_call` true, `one_shape`
     true, `pause_keeps_paid_month` true, `enforced` false.
 
 All eight are safe to run again. Later files replace functions from earlier ones: 0015 and
 0020 replace some of 0005's to 0008's, 0020 hides a column that 0007 grants (a check's reminder
-token), 0021 replaces some of 0015's, 0018's and 0020's, and 0023 replaces one of 0015's. So if
+token), 0021 replaces some of 0015's, 0018's and 0020's, 0022 replaces one of 0007's, and 0023
+replaces one of 0015's. So if
 you ever re-run any migration by itself, from 0005 on, run every one after it again too, in
 order, up to 0023. Re-running 0006 alone, for example, stops invitations working and switches off
 the paused, observer and one-Free-team rules until the ones after it are run. None changes
@@ -652,6 +654,28 @@ happens in one place.
   `stripe_events`.
 - **Billing's refusals** (not an owner, already held, …) show in the app in plain words, and in
   Supabase → **Edge Functions → billing → Logs** in Stripe's own words.
+
+## Before the Phase E pull request is merged
+
+Merging deploys the app with its **Upgrade to Pro** button. While Supabase holds the sandbox's
+keys, that button opens the sandbox's Checkout on the live site too: a real card is declined, but
+anyone who types Stripe's public test card gets Pro for nothing.
+
+1. Supabase → **Edge Functions → Secrets**: delete `STRIPE_SECRET_KEY` and
+   `STRIPE_WEBHOOK_SECRET`. The app then says "Paying for Pro isn't open yet." until the live
+   ones go in (going live, step 5). The sandbox's webhook deliveries fail meanwhile, which is
+   harmless. To test in the sandbox again, put its two back for as long as that takes.
+2. Delete the test teams (**Billing test 1** to **3**) in the app. Two of them hold a sandbox
+   customer, which the live key can't open. This should then list nothing:
+
+   ```sql
+   select t.name, s.stripe_customer_id, s.stripe_subscription_id
+     from public.subscriptions s join public.teams t on t.id = s.team_id
+    where s.stripe_customer_id is not null or s.stripe_subscription_id is not null;
+   ```
+
+   Keep Billing test 1 if you want its second account for checking observers once the limits
+   are on, and delete it before anyone pays from it.
 
 ## Going live (E6)
 

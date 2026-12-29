@@ -11,6 +11,7 @@ import { BackBar, ClientsTable, LocationsTable } from '../components/ClientBrows
 import { RoomTypeSelect } from '../components/FloorsEditor.jsx'
 import SiteStep from './SiteStep.jsx'
 import EquipmentPanel from './EquipmentPanel.jsx'
+import RoomPhotos from '../components/RoomPhotos.jsx'
 import { SITE, gapLines, isSiteOnly, siteSectionsOf } from '../lib/siteStep.js'
 import { panelTypes } from '../lib/equipment.js'
 import { IconTrash } from '../components/icons.jsx'
@@ -43,6 +44,8 @@ import SignOffDialog from '../components/SignOffDialog.jsx'
 import { downloadReport } from '../lib/report.js'
 import { downloadPdf } from '../lib/pdfDownload.js'
 import { siteAsVisited } from '../lib/visitSite.js'
+import { countReportPhotos } from '../lib/roomPhotoReport.js'
+import PhotoChoiceDialog from '../components/PhotoChoiceDialog.jsx'
 import { canSendReports, sendReport } from '../lib/sendReport.js'
 import { SendDialog, SentNotice, SentReports } from './SendReport.jsx'
 import { isFail, MAIN, notesAwaitingTimeframe, sectionsForRoomType, siteFails, typeOf } from '../lib/testTypes.js'
@@ -427,8 +430,22 @@ function VisitLevel({ client, location, config, canManage, canWork = true, onBac
   // PDF sent to someone ('send'). They go the same way, signed off first where
   // that's how the check ends, and each counts as a revision of the report.
   const exportFormat = useRef('xlsx')
+  // Which room photos a PDF carries (M.D.): all, none, or one group. Asked each
+  // time a PDF is made or sent, once the rooms have photos for this visit.
+  const photoChoice = useRef(null)
+  const [choosingPhotos, setChoosingPhotos] = useState(null)
   const runExport = async (mode, remember = false, visit = current) => {
     if (!visit) return
+    if ((exportFormat.current === 'pdf' || exportFormat.current === 'send') && photoChoice.current === null) {
+      const counts = await countReportPhotos(rooms, visit)
+      if (counts.all > 0) {
+        setAskExport(false)
+        setChoosingPhotos({ mode, remember, visit, counts })
+        return
+      }
+    }
+    const include = photoChoice.current ?? 'all'
+    photoChoice.current = null
     const revision =
       (visit.exports ?? []).length === 0
         ? 1
@@ -453,6 +470,7 @@ function VisitLevel({ client, location, config, canManage, canWork = true, onBac
           layout: config.pdfLayout,
           showLogo: !(entitlements?.enforced && !entitlements.isPro),
           email: sendTo.current,
+          include,
         })
         filename = sent.filename
         setSentNote({ sent })
@@ -465,11 +483,11 @@ function VisitLevel({ client, location, config, canManage, canWork = true, onBac
       }
     } else if (exportFormat.current === 'pdf') {
       // The logo is Pro's (2.4), once the limits are on.
-      const made = await downloadPdf({ ...report, layout: config.pdfLayout, showLogo: !(entitlements?.enforced && !entitlements.isPro) })
+      const made = await downloadPdf({ ...report, include, layout: config.pdfLayout, showLogo: !(entitlements?.enforced && !entitlements.isPro) })
       filename = made.filename
       setStartNote(
         made.photosMissing
-          ? { title: 'This PDF has no label photos: they need a connection. Export it again once you have signal to include them.' }
+          ? { title: 'This PDF is missing photos: they need a connection. Export it again once you have signal to include them.' }
           : null,
       )
     } else {
@@ -938,6 +956,20 @@ function VisitLevel({ client, location, config, canManage, canWork = true, onBac
         />
       )}
 
+      {choosingPhotos && (
+        <PhotoChoiceDialog
+          counts={choosingPhotos.counts}
+          sending={exportFormat.current === 'send'}
+          onCancel={() => setChoosingPhotos(null)}
+          onChoose={include => {
+            const { mode, remember, visit } = choosingPhotos
+            setChoosingPhotos(null)
+            photoChoice.current = include
+            runExport(mode, remember, visit)
+          }}
+        />
+      )}
+
       {visits.length > 1 && (
         <section className="mt-6">
           <h3 className="text-ink-soft mb-2 text-[11.5px] font-semibold tracking-[.08em] uppercase">
@@ -1232,6 +1264,10 @@ function RoomLevel({ client, location, visit, roomId, rooms, readOnly, observer 
             className="border-hair text-ink focus:border-navy w-full resize-y rounded-lg border px-3 py-2 text-[14px] outline-none"
           />
         </section>
+
+        {/* The room's own photos, not this visit's: they can be added whether
+            or not the visit is finished. */}
+        {room && <RoomPhotos room={room} clientName={client.name} />}
 
         {!readOnly && (
         <button

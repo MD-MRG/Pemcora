@@ -2621,6 +2621,11 @@ and the switch (E6i's last two points) wait for E6j.
 - Also from the test run (M.D., 29 December): with a live key `stripe-setup` makes no price for a
   pack still marked `proposed`, and reports one that's on sale, since `billing` sells whatever
   has a price. In test mode they're made as before. stripe-setup 48 (9 more); 5 breaks, all caught.
+- `main` merged into the branch (29 December): room photos, 0022. Its photos follow this phase's
+  rules with no change to either side: an observer looks but can't add, move, describe or delete;
+  a switched-on Free team's second person is an observer; a pause that has ended Pro stops new ones
+  and keeps the rest. 0022 replaces 0007's attachment gate, so it's in the re-run order too. SQL
+  suite 923 (15 for the two together); 3 breaks, all caught.
 
 ### Phase F — Reminders (M.D.'s note in 2.8)
 
