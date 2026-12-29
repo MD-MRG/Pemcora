@@ -390,6 +390,7 @@ export async function getEntitlements(teamId) {
  * `not_set_up`, and no signal as `offline`, so the page can say so plainly.
  */
 async function billing(body) {
+  if (!supabase) throw Object.assign(new Error('Upgrading isn’t available yet.'), { code: 'not_set_up' })
   let data
   let error
   try {

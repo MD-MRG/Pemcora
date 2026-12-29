@@ -223,6 +223,46 @@ try {
   await page.close()
   await ctx.close()
 
+  // ── The page killed as an answer is tapped ────────────────────────────────
+  // The worst case of the one above, made certain: the page is kept too busy to
+  // hear that the device stored the answer, then killed, as a phone does to an app
+  // it wants the memory from. Only a write already committed survives that.
+  {
+    const server = new FakeServer()
+    server.seedClient()
+    const ctx = await newDevice(server)
+    let page = await open(ctx)
+    await goToSite(page)
+    await startButton(page).click()
+    await until(async () => server.visits.size === 1 && (await page.getByRole('button', { name: /^Continue$/ }).count()) === 1)
+    const id = [...server.visits.keys()][0]
+    await openRoom(page, 'r1')
+    await answer(page, FIRST, 'PASS')
+    await until(() => onServer(server, id, 'r1', FIRST) === 'PASS')
+    await sleep(300) // nothing of the first answer's still being written
+
+    server.down = true
+    const killer = await ctx.newCDPSession(page)
+    let killed = false
+    page.on('crash', () => (killed = true))
+    resultButton(page, SECOND, 'PASS')
+      .evaluate(button => {
+        button.click()
+        const from = performance.now()
+        while (performance.now() - from < 5000);
+      })
+      .catch(() => {})
+    await sleep(800)
+    killer.send('Page.crash').catch(() => {})
+    log('the page was killed while still busy, so the next check means something', await until(() => killed))
+    await page.close().catch(() => {})
+    server.down = false
+    page = await open(ctx)
+    log('an answer tapped as the page is killed still arrives', await until(() => onServer(server, id, 'r1', SECOND) === 'PASS'))
+    await page.close()
+    await ctx.close()
+  }
+
   // ── A visit continued the next day ────────────────────────────────────────
   {
     const server = new FakeServer()

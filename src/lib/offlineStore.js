@@ -118,8 +118,9 @@ export function deviceCopies(userId, teamId) {
       return { own, others }
     },
 
-    // Called synchronously on every change, so the transaction has already
-    // started if the page goes away straight afterwards.
+    // Called synchronously on every change, and committed there and then: left to
+    // itself, a transaction commits only once the page has heard the write went in,
+    // so an edit was lost if the page went away in between.
     save(copy) {
       if (!db) return
       try {
@@ -132,6 +133,7 @@ export function deviceCopies(userId, teamId) {
           teamId,
           savedAt: new Date().toISOString(),
         })
+        tx.commit?.()
       } catch (e) {
         warn(e)
       }
